@@ -26,6 +26,51 @@ python3 server.py --backend https://openrouter.ai/api/v1 --backend-api-key sk-or
 
 No build step, no Node.js, no `pip install`. Python 3.10+ standard library only.
 
+## Run it with Docker
+
+A slim image running `server.py` as a non-root user — useful when you want the UI
+without a Python toolchain on the host:
+
+```bash
+cd llama-webui
+
+# Only needed when the backend requires an API key
+cp .env.example .env && chmod 600 .env
+
+docker compose up -d --build
+curl localhost:3000/health        # {"status":"ok", ...}
+```
+
+Repeat `--build` after changing `Dockerfile`, `server.py` or `public/`: plain
+`docker compose up -d` reuses the existing image, so edits look like they did nothing.
+
+`--backend` defaults to `http://localhost:8080`, and inside a container `localhost`
+is the container itself — the UI loads happily while every chat request fails. Point
+it at a real backend, in `.env` or in `docker-compose.yml`:
+
+```yaml
+services:
+  llama-webui:
+    environment:
+      # A backend on this host (Linux needs the extra_hosts entry to resolve the name)
+      LLAMA_WEBUI_BACKEND: "http://host.docker.internal:8080"
+      # …or one on another machine: "http://192.0.2.10:8080" (example address)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+```
+
+Both lines matter: `extra_hosts` only gives the name an address, while the backend
+decides whether anything answers. If chat fails, the error names the missing piece —
+`Name does not resolve` means `extra_hosts` is absent, `Connection refused` means the
+backend is bound to `127.0.0.1` instead of `0.0.0.0`, which no Docker setting fixes.
+Both settings are unnecessary if the container uses `network_mode: host`, where
+`localhost` really is the host.
+
+`.env` is git-ignored and in `.dockerignore`, so a key reaches the container at
+runtime without entering git or an image layer. The container binds `0.0.0.0:3000`
+and is published on host port `3000` — retune `ports:` in `docker-compose.yml` if
+that is taken.
+
 ## What you get
 
 The real llama.cpp interface, with that project's C++ server replaced by a proxy:

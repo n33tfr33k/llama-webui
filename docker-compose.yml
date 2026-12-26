@@ -1,0 +1,27 @@
+services:
+  llama-webui:
+    build: .
+    image: llama-webui:latest
+    container_name: llama-webui
+    # Secrets/config live in .env (git-ignored, kept out of the build context).
+    # Everything set there is injected into the container automatically, so new
+    # keys need no compose edits. See .env.example for the expected variables.
+    # "required: false" so a clone without a .env still starts: the file is only
+    # needed when the backend wants an API key.
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "3000:3000"
+    # Defaults come from server.py (see README): port 3000, backend
+    # http://localhost:8080. Inside a container "localhost" is the container
+    # itself, so point LLAMA_WEBUI_BACKEND at a reachable backend to use one —
+    # set it in .env (host.docker.internal or a LAN address) or override here:
+    # environment:
+    #   LLAMA_WEBUI_BACKEND: "http://host.docker.internal:8080"
+    #   LLAMA_WEBUI_VISION: "1"
+    #   LLAMA_WEBUI_CTX_SIZE: "8192"
+    # Uncomment if you set LLAMA_WEBUI_BACKEND to a backend on *this* host.
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
+    restart: unless-stopped

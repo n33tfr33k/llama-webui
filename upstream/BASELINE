@@ -1,0 +1,10 @@
+# Upstream revision that public/ was built from.
+# This file + webui.patch are the complete provenance of the bundle.
+# Change this file only for a deliberate baseline bump: re-apply webui.patch
+# on the new revision, then regenerate it (see REBUILD.md / regen-patch.sh).
+
+repo=https://github.com/ggml-org/llama.cpp
+commit=974c8c94cc20ac33ebdfd60211c26a23ae48599a
+date=2026-04-13
+source_path=tools/server/webui
+output_path=tools/server/public

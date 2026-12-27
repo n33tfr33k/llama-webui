@@ -147,15 +147,14 @@ python server.py --host 0.0.0.0 --port 3000
 
 ## Updating the UI bundle
 
-```bash
-# Build from source (requires Node.js + npm)
-cd /path/to/llama.cpp/tools/server/webui
-npm install
-npm run build
+The UI in `public/` is **not** stock llama.cpp: it is built from the upstream
+revision pinned in [`upstream/BASELINE`](upstream/BASELINE)
+with the local changes in [`upstream/webui.patch`](upstream/webui.patch)
+applied (conversation folders, branding). Copying a vanilla llama.cpp build over
+`public/` would silently drop those changes.
 
-# Or copy the prebuilt output from a llama.cpp checkout
-cp /path/to/llama.cpp/tools/server/public/* ~/llama-webui/public/
-```
+To rebuild or bump the upstream version, follow
+[`upstream/REBUILD.md`](upstream/REBUILD.md).
 
 ## Credits
 

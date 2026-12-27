@@ -1,0 +1,1484 @@
+diff --git a/tools/server/webui/src/app.d.ts b/tools/server/webui/src/app.d.ts
+index 73287d91b..3bd044172 100644
+--- a/tools/server/webui/src/app.d.ts
++++ b/tools/server/webui/src/app.d.ts
+@@ -37,6 +37,7 @@ import type {
+ 	ChatMessageTimings,
+ 	// Database types
+ 	DatabaseConversation,
++	DatabaseFolder,
+ 	DatabaseMessage,
+ 	DatabaseMessageExtra,
+ 	DatabaseMessageExtraAudioFile,
+@@ -101,6 +102,7 @@ declare global {
+ 		ChatUploadedFile,
+ 		// Database types
+ 		DatabaseConversation,
++		DatabaseFolder,
+ 		DatabaseMessage,
+ 		DatabaseMessageExtra,
+ 		DatabaseMessageExtraAudioFile,
+diff --git a/tools/server/webui/src/app.html b/tools/server/webui/src/app.html
+index 1391f8848..d5d963e45 100644
+--- a/tools/server/webui/src/app.html
++++ b/tools/server/webui/src/app.html
+@@ -4,6 +4,7 @@
+ 		<meta charset="utf-8" />
+ 		<link rel="icon" href="%sveltekit.assets%/favicon.svg" />
+ 		<meta name="viewport" content="width=device-width, initial-scale=1" />
++		<title>WebUI - ported from llama.cpp</title>
+ 		%sveltekit.head%
+ 	</head>
+ 	<body data-sveltekit-preload-data="hover">
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte b/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte
+index 290a277a5..aef296b05 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte
+@@ -427,7 +427,7 @@
+ 	>
+ 		<div class="w-full max-w-[48rem] px-4">
+ 			<div class="mb-10 text-center" in:fade={{ duration: 300 }}>
+-				<h1 class="mb-2 text-2xl font-semibold tracking-tight md:text-3xl">llama.cpp</h1>
++				<h1 class="mb-2 text-2xl font-semibold tracking-tight md:text-3xl">WebUI</h1>
+ 
+ 				<p class="text-muted-foreground md:text-lg">
+ 					{serverStore.props?.modalities?.audio
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
+index 751406b3e..0c6027321 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
+@@ -1,21 +1,21 @@
+ <script lang="ts">
+ 	import { goto } from '$app/navigation';
++	import { browser } from '$app/environment';
+ 	import { page } from '$app/state';
+-	import { Trash2, Pencil } from '@lucide/svelte';
++	import { Trash2, Pencil, FolderInput, FolderPlus, Folder } from '@lucide/svelte';
+ 	import { ChatSidebarConversationItem, DialogConfirmation } from '$lib/components/app';
+ 	import { Checkbox } from '$lib/components/ui/checkbox';
+ 	import Label from '$lib/components/ui/label/label.svelte';
+ 	import ScrollArea from '$lib/components/ui/scroll-area/scroll-area.svelte';
+ 	import * as Sidebar from '$lib/components/ui/sidebar';
+ 	import Input from '$lib/components/ui/input/input.svelte';
+-	import {
+-		conversationsStore,
+-		conversations,
+-		buildConversationTree
+-	} from '$lib/stores/conversations.svelte';
++	import { conversationsStore, conversations, folders } from '$lib/stores/conversations.svelte';
++	import { buildConversationTree, buildFolderSections } from '$lib/utils/folder-utils';
+ 	import { chatStore } from '$lib/stores/chat.svelte';
++	import { COLLAPSED_FOLDERS_LOCALSTORAGE_KEY } from '$lib/constants';
+ 	import { getPreviewText } from '$lib/utils';
+ 	import ChatSidebarActions from './ChatSidebarActions.svelte';
++	import ChatSidebarFolderItem from './ChatSidebarFolderItem.svelte';
+ 
+ 	const sidebar = Sidebar.useSidebar();
+ 
+@@ -31,6 +31,45 @@
+ 		selectedConversation ? getPreviewText(selectedConversation.name) : ''
+ 	);
+ 
++	let showMoveDialog = $state(false);
++	let selectedMoveFolderId = $state<string | null>(null);
++
++	let showFolderCreateDialog = $state(false);
++	let showFolderEditDialog = $state(false);
++	let showFolderDeleteDialog = $state(false);
++	let selectedFolder = $state<DatabaseFolder | null>(null);
++	let editedFolderName = $state('');
++
++	function loadCollapsedFolders(): Set<string> {
++		if (!browser) return new Set();
++
++		try {
++			const raw = localStorage.getItem(COLLAPSED_FOLDERS_LOCALSTORAGE_KEY);
++			const parsed = raw ? JSON.parse(raw) : [];
++			return new Set(Array.isArray(parsed) ? parsed : []);
++		} catch {
++			return new Set();
++		}
++	}
++
++	let collapsedFolders = $state<Set<string>>(loadCollapsedFolders());
++
++	function toggleFolderCollapsed(folderId: string) {
++		const next = new Set(collapsedFolders);
++
++		if (next.has(folderId)) {
++			next.delete(folderId);
++		} else {
++			next.add(folderId);
++		}
++
++		collapsedFolders = next;
++
++		if (browser) {
++			localStorage.setItem(COLLAPSED_FOLDERS_LOCALSTORAGE_KEY, JSON.stringify([...next]));
++		}
++	}
++
+ 	let filteredConversations = $derived.by(() => {
+ 		if (searchQuery.trim().length > 0) {
+ 			return conversations().filter((conversation: { name: string }) =>
+@@ -43,6 +82,10 @@
+ 
+ 	let conversationTree = $derived(buildConversationTree(filteredConversations));
+ 
++	let folderSections = $derived(buildFolderSections(filteredConversations, folders()));
++
++	let hasFolders = $derived(folders().length > 0);
++
+ 	let selectedConversationHasDescendants = $derived.by(() => {
+ 		if (!selectedConversation) return false;
+ 
+@@ -78,6 +121,28 @@
+ 		}
+ 	}
+ 
++	function handleMoveConversation(id: string) {
++		const conversation = conversations().find((conv) => conv.id === id);
++		if (conversation) {
++			selectedConversation = conversation;
++			selectedMoveFolderId = conversation.folderId ?? null;
++			showMoveDialog = true;
++		}
++	}
++
++	function handleConfirmMove() {
++		if (selectedConversation) {
++			const convId = selectedConversation.id;
++			const folderId = selectedMoveFolderId;
++			showMoveDialog = false;
++			selectedConversation = null;
++
++			setTimeout(() => {
++				conversationsStore.moveConversationToFolder(convId, folderId);
++			}, 100); // Wait for animation to finish
++		}
++	}
++
+ 	function handleConfirmDelete() {
+ 		if (selectedConversation) {
+ 			const convId = selectedConversation.id;
+@@ -101,6 +166,65 @@
+ 		selectedConversation = null;
+ 	}
+ 
++	function handleCreateFolder() {
++		editedFolderName = '';
++		showFolderCreateDialog = true;
++	}
++
++	function handleConfirmCreateFolder() {
++		if (!editedFolderName.trim()) return;
++
++		const name = editedFolderName.trim();
++		showFolderCreateDialog = false;
++
++		conversationsStore.createFolder(name);
++	}
++
++	function handleRenameFolder(id: string) {
++		const folder = folders().find((f) => f.id === id);
++		if (folder) {
++			selectedFolder = folder;
++			editedFolderName = folder.name;
++			showFolderEditDialog = true;
++		}
++	}
++
++	function handleConfirmRenameFolder() {
++		if (!editedFolderName.trim() || !selectedFolder) return;
++
++		const folderId = selectedFolder.id;
++		const name = editedFolderName.trim();
++		showFolderEditDialog = false;
++		selectedFolder = null;
++
++		conversationsStore.renameFolder(folderId, name);
++	}
++
++	function handleDeleteFolder(id: string) {
++		const folder = folders().find((f) => f.id === id);
++		if (folder) {
++			selectedFolder = folder;
++			showFolderDeleteDialog = true;
++		}
++	}
++
++	function handleConfirmDeleteFolder() {
++		if (selectedFolder) {
++			const folderId = selectedFolder.id;
++			showFolderDeleteDialog = false;
++
++			setTimeout(() => {
++				conversationsStore.deleteFolder(folderId);
++				selectedFolder = null;
++			}, 100); // Wait for animation to finish
++		}
++	}
++
++	async function handleNewChatInFolder(folderId: string) {
++		handleMobileSidebarItemClick();
++		await conversationsStore.createConversation(undefined, folderId);
++	}
++
+ 	export function handleMobileSidebarItemClick() {
+ 		if (sidebar.isMobile) {
+ 			sidebar.toggle();
+@@ -141,10 +265,15 @@
+ <ScrollArea class="h-[100vh]">
+ 	<Sidebar.Header class=" top-0 z-10 gap-4 bg-sidebar/50 p-4 pb-2 backdrop-blur-lg md:sticky">
+ 		<a href="#/" onclick={handleMobileSidebarItemClick}>
+-			<h1 class="inline-flex items-center gap-1 px-2 text-xl font-semibold">llama.cpp</h1>
++			<h1 class="inline-flex items-center gap-1 px-2 text-xl font-semibold">WebUI</h1>
+ 		</a>
+ 
+-		<ChatSidebarActions {handleMobileSidebarItemClick} bind:isSearchModeActive bind:searchQuery />
++		<ChatSidebarActions
++			{handleMobileSidebarItemClick}
++			bind:isSearchModeActive
++			bind:searchQuery
++			onCreateFolder={handleCreateFolder}
++		/>
+ 	</Sidebar.Header>
+ 
+ 	<Sidebar.Group class="mt-2 space-y-2 p-0 px-4">
+@@ -156,28 +285,96 @@
+ 
+ 		<Sidebar.GroupContent>
+ 			<Sidebar.Menu>
+-				{#each conversationTree as { conversation, depth } (conversation.id)}
+-					<Sidebar.MenuItem class="mb-1 p-0">
+-						<ChatSidebarConversationItem
+-							conversation={{
+-								id: conversation.id,
+-								name: conversation.name,
+-								lastModified: conversation.lastModified,
+-								currNode: conversation.currNode,
+-								forkedFromConversationId: conversation.forkedFromConversationId
+-							}}
+-							{depth}
+-							{handleMobileSidebarItemClick}
+-							isActive={currentChatId === conversation.id}
+-							onSelect={selectConversation}
+-							onEdit={handleEditConversation}
+-							onDelete={handleDeleteConversation}
+-							onStop={handleStopGeneration}
+-						/>
+-					</Sidebar.MenuItem>
+-				{/each}
+-
+-				{#if conversationTree.length === 0}
++				{#if isSearchModeActive}
++					{#each conversationTree as { conversation, depth } (conversation.id)}
++						<Sidebar.MenuItem class="mb-1 p-0">
++							<ChatSidebarConversationItem
++								conversation={{
++									id: conversation.id,
++									name: conversation.name,
++									lastModified: conversation.lastModified,
++									currNode: conversation.currNode,
++									forkedFromConversationId: conversation.forkedFromConversationId
++								}}
++								{depth}
++								{handleMobileSidebarItemClick}
++								isActive={currentChatId === conversation.id}
++								onSelect={selectConversation}
++								onEdit={handleEditConversation}
++								onDelete={handleDeleteConversation}
++								onMove={handleMoveConversation}
++								onStop={handleStopGeneration}
++							/>
++						</Sidebar.MenuItem>
++					{/each}
++				{:else}
++					{#each folderSections as section (section.folder?.id ?? '__uncategorized__')}
++						{#if section.folder}
++							{@const folderId = section.folder.id}
++							<Sidebar.MenuItem class="mb-1 p-0">
++								<ChatSidebarFolderItem
++									folder={section.folder}
++									chatCount={section.tree.length}
++									collapsed={collapsedFolders.has(folderId)}
++									{handleMobileSidebarItemClick}
++									onToggle={toggleFolderCollapsed}
++									onNewChat={handleNewChatInFolder}
++									onRename={handleRenameFolder}
++									onDelete={handleDeleteFolder}
++								/>
++							</Sidebar.MenuItem>
++
++							{#if !collapsedFolders.has(folderId)}
++								{#each section.tree as { conversation, depth } (conversation.id)}
++									<Sidebar.MenuItem class="mb-1 p-0">
++										<ChatSidebarConversationItem
++											conversation={{
++												id: conversation.id,
++												name: conversation.name,
++												lastModified: conversation.lastModified,
++												currNode: conversation.currNode,
++												forkedFromConversationId: conversation.forkedFromConversationId
++											}}
++											{depth}
++											indent={1}
++											{handleMobileSidebarItemClick}
++											isActive={currentChatId === conversation.id}
++											onSelect={selectConversation}
++											onEdit={handleEditConversation}
++											onDelete={handleDeleteConversation}
++											onMove={handleMoveConversation}
++											onStop={handleStopGeneration}
++										/>
++									</Sidebar.MenuItem>
++								{/each}
++							{/if}
++						{:else if section.tree.length > 0 || !hasFolders}
++							{#each section.tree as { conversation, depth } (conversation.id)}
++								<Sidebar.MenuItem class="mb-1 p-0">
++									<ChatSidebarConversationItem
++										conversation={{
++											id: conversation.id,
++											name: conversation.name,
++											lastModified: conversation.lastModified,
++											currNode: conversation.currNode,
++											forkedFromConversationId: conversation.forkedFromConversationId
++										}}
++										{depth}
++										{handleMobileSidebarItemClick}
++										isActive={currentChatId === conversation.id}
++										onSelect={selectConversation}
++										onEdit={handleEditConversation}
++										onDelete={handleDeleteConversation}
++										onMove={handleMoveConversation}
++										onStop={handleStopGeneration}
++									/>
++								</Sidebar.MenuItem>
++							{/each}
++						{/if}
++					{/each}
++				{/if}
++
++				{#if conversationTree.length === 0 && (!hasFolders || isSearchModeActive)}
+ 					<div class="px-2 py-4 text-center">
+ 						<p class="mb-4 p-4 text-sm text-muted-foreground">
+ 							{searchQuery.length > 0
+@@ -245,3 +442,117 @@
+ 		bind:value={editedName}
+ 	/>
+ </DialogConfirmation>
++
++<DialogConfirmation
++	bind:open={showMoveDialog}
++	title="Move to Folder"
++	description={selectedConversation
++		? `Move "${selectedConversationNamePreview}" and its forks to a folder.`
++		: ''}
++	confirmText="Move"
++	cancelText="Cancel"
++	icon={FolderInput}
++	onConfirm={handleConfirmMove}
++	onCancel={() => {
++		showMoveDialog = false;
++		selectedConversation = null;
++	}}
++>
++	<div class="max-h-64 space-y-1 overflow-y-auto py-2">
++		<button
++			class="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent {selectedMoveFolderId ===
++			null
++				? 'bg-accent font-medium'
++				: ''}"
++			onclick={() => (selectedMoveFolderId = null)}
++		>
++			<FolderInput class="h-4 w-4 text-muted-foreground" />
++			Uncategorized
++		</button>
++
++		{#each folders() as folder (folder.id)}
++			<button
++				class="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent {selectedMoveFolderId ===
++				folder.id
++					? 'bg-accent font-medium'
++					: ''}"
++				onclick={() => (selectedMoveFolderId = folder.id)}
++			>
++				<Folder class="h-4 w-4 text-muted-foreground" />
++				<span class="truncate">{folder.name}</span>
++			</button>
++		{/each}
++	</div>
++</DialogConfirmation>
++
++<DialogConfirmation
++	bind:open={showFolderCreateDialog}
++	title="New Folder"
++	description="Create a folder to group related conversations."
++	confirmText="Create"
++	cancelText="Cancel"
++	icon={FolderPlus}
++	onConfirm={handleConfirmCreateFolder}
++	onCancel={() => {
++		showFolderCreateDialog = false;
++	}}
++	onKeydown={(e) => {
++		if (e.key === 'Enter') {
++			e.preventDefault();
++			e.stopImmediatePropagation();
++			handleConfirmCreateFolder();
++		}
++	}}
++>
++	<Input
++		class="text-foreground"
++		placeholder="Folder name"
++		type="text"
++		bind:value={editedFolderName}
++	/>
++</DialogConfirmation>
++
++<DialogConfirmation
++	bind:open={showFolderEditDialog}
++	title="Rename Folder"
++	description=""
++	confirmText="Save"
++	cancelText="Cancel"
++	icon={Pencil}
++	onConfirm={handleConfirmRenameFolder}
++	onCancel={() => {
++		showFolderEditDialog = false;
++		selectedFolder = null;
++	}}
++	onKeydown={(e) => {
++		if (e.key === 'Enter') {
++			e.preventDefault();
++			e.stopImmediatePropagation();
++			handleConfirmRenameFolder();
++		}
++	}}
++>
++	<Input
++		class="text-foreground"
++		placeholder="Enter a new name"
++		type="text"
++		bind:value={editedFolderName}
++	/>
++</DialogConfirmation>
++
++<DialogConfirmation
++	bind:open={showFolderDeleteDialog}
++	title="Delete Folder"
++	description={selectedFolder
++		? `Delete folder "${selectedFolder.name}"? The conversations inside it will not be deleted — they will be moved to uncategorized.`
++		: ''}
++	confirmText="Delete"
++	cancelText="Cancel"
++	variant="destructive"
++	icon={Trash2}
++	onConfirm={handleConfirmDeleteFolder}
++	onCancel={() => {
++		showFolderDeleteDialog = false;
++		selectedFolder = null;
++	}}
++/>
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarActions.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarActions.svelte
+index e0d379f6d..3770e0a4a 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarActions.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarActions.svelte
+@@ -1,5 +1,5 @@
+ <script lang="ts">
+-	import { Search, SquarePen, X } from '@lucide/svelte';
++	import { Search, SquarePen, X, FolderPlus } from '@lucide/svelte';
+ 	import { KeyboardShortcutInfo } from '$lib/components/app';
+ 	import { Button } from '$lib/components/ui/button';
+ 	import { Input } from '$lib/components/ui/input';
+@@ -11,12 +11,14 @@
+ 		handleMobileSidebarItemClick: () => void;
+ 		isSearchModeActive: boolean;
+ 		searchQuery: string;
++		onCreateFolder: () => void;
+ 	}
+ 
+ 	let {
+ 		handleMobileSidebarItemClick,
+ 		isSearchModeActive = $bindable(),
+-		searchQuery = $bindable()
++		searchQuery = $bindable(),
++		onCreateFolder
+ 	}: Props = $props();
+ 
+ 	let searchInput: HTMLInputElement | null = $state(null);
+@@ -69,6 +71,20 @@
+ 			<KeyboardShortcutInfo keys={['shift', 'cmd', 'o']} />
+ 		</Button>
+ 
++		<Button
++			class="w-full justify-between backdrop-blur-none! hover:[&>kbd]:opacity-100"
++			onclick={() => {
++				onCreateFolder();
++			}}
++			variant="ghost"
++		>
++			<div class="flex items-center gap-2">
++				<FolderPlus class="h-4 w-4" />
++
++				New folder
++			</div>
++		</Button>
++
+ 		<Button
+ 			class="w-full justify-between backdrop-blur-none! hover:[&>kbd]:opacity-100"
+ 			onclick={() => {
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarConversationItem.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarConversationItem.svelte
+index e22cb4f82..7320d80e6 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarConversationItem.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarConversationItem.svelte
+@@ -6,7 +6,8 @@
+ 		Download,
+ 		Loader2,
+ 		Square,
+-		GitBranch
++		GitBranch,
++		FolderInput
+ 	} from '@lucide/svelte';
+ 	import { DropdownMenuActions } from '$lib/components/app';
+ 	import * as Tooltip from '$lib/components/ui/tooltip';
+@@ -18,10 +19,13 @@
+ 	interface Props {
+ 		isActive?: boolean;
+ 		depth?: number;
++		/** Extra indentation level (e.g. chats rendered inside a folder) */
++		indent?: number;
+ 		conversation: DatabaseConversation;
+ 		handleMobileSidebarItemClick?: () => void;
+ 		onDelete?: (id: string) => void;
+ 		onEdit?: (id: string) => void;
++		onMove?: (id: string) => void;
+ 		onSelect?: (id: string) => void;
+ 		onStop?: (id: string) => void;
+ 	}
+@@ -31,10 +35,12 @@
+ 		handleMobileSidebarItemClick,
+ 		onDelete,
+ 		onEdit,
++		onMove,
+ 		onSelect,
+ 		onStop,
+ 		isActive = false,
+-		depth = 0
++		depth = 0,
++		indent = 0
+ 	}: Props = $props();
+ 
+ 	let renderActionsDropdown = $state(false);
+@@ -52,6 +58,11 @@
+ 		onDelete?.(conversation.id);
+ 	}
+ 
++	function handleMove(event: Event) {
++		event.stopPropagation();
++		onMove?.(conversation.id);
++	}
++
+ 	function handleStop(event: Event) {
+ 		event.stopPropagation();
+ 		onStop?.(conversation.id);
+@@ -108,7 +119,7 @@
+ >
+ 	<div
+ 		class="flex min-w-0 flex-1 items-center gap-2"
+-		style:padding-left="{depth * FORK_TREE_DEPTH_PADDING}px"
++		style:padding-left="{(depth + indent) * FORK_TREE_DEPTH_PADDING}px"
+ 	>
+ 		{#if depth > 0}
+ 			<Tooltip.Root>
+@@ -179,6 +190,11 @@
+ 						},
+ 						shortcut: ['shift', 'cmd', 's']
+ 					},
++					{
++						icon: FolderInput,
++						label: 'Move to folder',
++						onclick: handleMove
++					},
+ 					{
+ 						icon: Trash2,
+ 						label: 'Delete',
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarFolderItem.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarFolderItem.svelte
+new file mode 100644
+index 000000000..3b48ce35e
+--- /dev/null
++++ b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarFolderItem.svelte
+@@ -0,0 +1,153 @@
++<script lang="ts">
++	import {
++		Pencil,
++		MoreHorizontal,
++		SquarePen,
++		Trash2,
++		ChevronRight,
++		Folder,
++		FolderOpen
++	} from '@lucide/svelte';
++	import { DropdownMenuActions } from '$lib/components/app';
++
++	interface Props {
++		folder: DatabaseFolder;
++		chatCount: number;
++		collapsed?: boolean;
++		handleMobileSidebarItemClick?: () => void;
++		onToggle?: (id: string) => void;
++		onNewChat?: (id: string) => void;
++		onRename?: (id: string) => void;
++		onDelete?: (id: string) => void;
++	}
++
++	let {
++		folder,
++		chatCount,
++		collapsed = false,
++		handleMobileSidebarItemClick,
++		onToggle,
++		onNewChat,
++		onRename,
++		onDelete
++	}: Props = $props();
++
++	let renderActionsDropdown = $state(false);
++	let dropdownOpen = $state(false);
++
++	function handleToggle(event: Event) {
++		event.stopPropagation();
++		handleMobileSidebarItemClick?.();
++		onToggle?.(folder.id);
++	}
++
++	function handleNewChat(event: Event) {
++		event.stopPropagation();
++		onNewChat?.(folder.id);
++	}
++
++	function handleRename(event: Event) {
++		event.stopPropagation();
++		onRename?.(folder.id);
++	}
++
++	function handleDelete(event: Event) {
++		event.stopPropagation();
++		onDelete?.(folder.id);
++	}
++
++	function handleMouseLeave() {
++		if (!dropdownOpen) {
++			renderActionsDropdown = false;
++		}
++	}
++
++	function handleMouseOver() {
++		renderActionsDropdown = true;
++	}
++
++	$effect(() => {
++		if (!dropdownOpen) {
++			renderActionsDropdown = false;
++		}
++	});
++</script>
++
++<!-- svelte-ignore a11y_click_events_have_key_events -->
++<!-- svelte-ignore a11y_no_static_element_interactions -->
++<!-- svelte-ignore a11y_mouse_events_have_key_events -->
++<div
++	class="group flex min-h-9 w-full items-center justify-between rounded-lg py-1.5 pr-1 pl-3 transition-colors hover:bg-foreground/10"
++	onmouseover={handleMouseOver}
++	onmouseleave={handleMouseLeave}
++	onfocusin={handleMouseOver}
++	onfocusout={handleMouseLeave}
++>
++	<button
++		class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
++		onclick={handleToggle}
++		aria-expanded={!collapsed}
++	>
++		<ChevronRight
++			class="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform {collapsed
++				? ''
++				: 'rotate-90'}"
++		/>
++
++		{#if collapsed}
++			<Folder class="h-4 w-4 shrink-0 text-muted-foreground" />
++		{:else}
++			<FolderOpen class="h-4 w-4 shrink-0 text-muted-foreground" />
++		{/if}
++
++		<span class="truncate text-sm font-semibold">{folder.name}</span>
++
++		<span class="shrink-0 text-xs text-muted-foreground">({chatCount})</span>
++	</button>
++
++	{#if renderActionsDropdown}
++		<div class="actions flex items-center">
++			<DropdownMenuActions
++				triggerIcon={MoreHorizontal}
++				triggerTooltip="Folder actions"
++				bind:open={dropdownOpen}
++				actions={[
++					{
++						icon: SquarePen,
++						label: 'New chat in folder',
++						onclick: handleNewChat
++					},
++					{
++						icon: Pencil,
++						label: 'Rename',
++						onclick: handleRename
++					},
++					{
++						icon: Trash2,
++						label: 'Delete folder',
++						onclick: handleDelete,
++						variant: 'destructive',
++						separator: true
++					}
++				]}
++			/>
++		</div>
++	{/if}
++</div>
++
++<style>
++	div {
++		:global([data-slot='dropdown-menu-trigger']:not([data-state='open'])) {
++			opacity: 0;
++		}
++
++		&:is(:hover) :global([data-slot='dropdown-menu-trigger']) {
++			opacity: 1;
++		}
++		@media (max-width: 768px) {
++			:global([data-slot='dropdown-menu-trigger']) {
++				opacity: 1 !important;
++			}
++		}
++	}
++</style>
+diff --git a/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte b/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte
+index 505325d65..a39a985d0 100644
+--- a/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte
++++ b/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte
+@@ -8,8 +8,7 @@
+ 		message?: string;
+ 	}
+ 
+-	let { class: className = '', message = 'Initializing connection to llama.cpp server...' }: Props =
+-		$props();
++	let { class: className = '', message = 'Connecting to server...' }: Props = $props();
+ </script>
+ 
+ <div class="flex h-full items-center justify-center {className}">
+diff --git a/tools/server/webui/src/lib/constants/localstorage-keys.ts b/tools/server/webui/src/lib/constants/localstorage-keys.ts
+index 2a2b629fd..0bc0b0fe3 100644
+--- a/tools/server/webui/src/lib/constants/localstorage-keys.ts
++++ b/tools/server/webui/src/lib/constants/localstorage-keys.ts
+@@ -2,3 +2,4 @@ export const CONFIG_LOCALSTORAGE_KEY = 'LlamaCppWebui.config';
+ export const USER_OVERRIDES_LOCALSTORAGE_KEY = 'LlamaCppWebui.userOverrides';
+ export const FAVORITE_MODELS_LOCALSTORAGE_KEY = 'LlamaCppWebui.favoriteModels';
+ export const MCP_DEFAULT_ENABLED_LOCALSTORAGE_KEY = 'LlamaCppWebui.mcpDefaultEnabled';
++export const COLLAPSED_FOLDERS_LOCALSTORAGE_KEY = 'LlamaCppWebui.collapsedFolders';
+diff --git a/tools/server/webui/src/lib/services/database.service.ts b/tools/server/webui/src/lib/services/database.service.ts
+index 8f7b81fe9..c7befa7c3 100644
+--- a/tools/server/webui/src/lib/services/database.service.ts
++++ b/tools/server/webui/src/lib/services/database.service.ts
+@@ -5,6 +5,7 @@ import type { McpServerOverride } from '$lib/types/database';
+ class LlamacppDatabase extends Dexie {
+ 	conversations!: EntityTable<DatabaseConversation, string>;
+ 	messages!: EntityTable<DatabaseMessage, string>;
++	folders!: EntityTable<DatabaseFolder, string>;
+ 
+ 	constructor() {
+ 		super('LlamacppWebui');
+@@ -13,6 +14,11 @@ class LlamacppDatabase extends Dexie {
+ 			conversations: 'id, lastModified, currNode, name',
+ 			messages: 'id, convId, type, role, timestamp, parent, children'
+ 		});
++
++		this.version(2).stores({
++			conversations: 'id, lastModified, currNode, name, folderId',
++			folders: 'id, name'
++		});
+ 	}
+ }
+ 
+@@ -34,18 +40,139 @@ export class DatabaseService {
+ 	 * @param name - Name of the conversation
+ 	 * @returns The created conversation
+ 	 */
+-	static async createConversation(name: string): Promise<DatabaseConversation> {
++	static async createConversation(name: string, folderId?: string): Promise<DatabaseConversation> {
+ 		const conversation: DatabaseConversation = {
+ 			id: uuid(),
+ 			name,
+ 			lastModified: Date.now(),
+-			currNode: ''
++			currNode: '',
++			folderId
+ 		};
+ 
+ 		await db.conversations.add(conversation);
+ 		return conversation;
+ 	}
+ 
++	/**
++	 *
++	 *
++	 * Folders
++	 *
++	 *
++	 */
++
++	/**
++	 * Creates a new folder.
++	 *
++	 * @param name - Name of the folder
++	 * @returns The created folder
++	 */
++	static async createFolder(name: string): Promise<DatabaseFolder> {
++		const folder: DatabaseFolder = {
++			id: uuid(),
++			name,
++			createdAt: Date.now()
++		};
++
++		await db.folders.add(folder);
++		return folder;
++	}
++
++	/**
++	 * Gets all folders.
++	 *
++	 * @returns Array of folders
++	 */
++	static async getAllFolders(): Promise<DatabaseFolder[]> {
++		return await db.folders.toArray();
++	}
++
++	/**
++	 * Renames a folder.
++	 *
++	 * @param id - Folder ID
++	 * @param name - New folder name
++	 */
++	static async renameFolder(id: string, name: string): Promise<void> {
++		await db.folders.update(id, { name });
++	}
++
++	/**
++	 * Deletes a folder. Conversations in the folder are moved to uncategorized,
++	 * never deleted.
++	 *
++	 * @param id - Folder ID
++	 */
++	static async deleteFolder(id: string): Promise<void> {
++		await db.transaction('rw', [db.folders, db.conversations], async () => {
++			await db.conversations
++				.where('folderId')
++				.equals(id)
++				.modify((conv) => {
++					delete conv.folderId;
++				});
++			await db.folders.delete(id);
++		});
++	}
++
++	/**
++	 * Deletes all folders. Remaining conversations become uncategorized.
++	 */
++	static async deleteAllFolders(): Promise<void> {
++		await db.transaction('rw', [db.folders, db.conversations], async () => {
++			await db.conversations.toCollection().modify((conv) => {
++				delete conv.folderId;
++			});
++			await db.folders.clear();
++		});
++	}
++
++	/**
++	 * Moves a conversation — together with all its fork descendants so the
++	 * fork tree stays in one place — into a folder (or back to uncategorized).
++	 * Does not touch lastModified, so the sidebar ordering is preserved.
++	 *
++	 * @param convId - Conversation ID to move
++	 * @param folderId - Target folder ID, or null for uncategorized
++	 * @returns IDs of all moved conversations (the conversation and its descendants)
++	 */
++	static async moveConversationToFolder(
++		convId: string,
++		folderId: string | null
++	): Promise<string[]> {
++		return await db.transaction('rw', db.conversations, async () => {
++			// Collect the conversation and all its fork descendants
++			const movedIds: string[] = [];
++			const queue = [convId];
++
++			while (queue.length > 0) {
++				const currentId = queue.pop()!;
++				movedIds.push(currentId);
++
++				const children = await db.conversations
++					.filter((c) => c.forkedFromConversationId === currentId)
++					.toArray();
++
++				for (const child of children) {
++					queue.push(child.id);
++				}
++			}
++
++			await db.conversations
++				.where('id')
++				.anyOf(movedIds)
++				.modify((conv) => {
++					if (folderId) {
++						conv.folderId = folderId;
++					} else {
++						delete conv.folderId;
++					}
++				});
++
++			return movedIds;
++		});
++	}
++
+ 	/**
+ 	 *
+ 	 *
+@@ -471,6 +598,7 @@ export class DatabaseService {
+ 				lastModified: Date.now(),
+ 				currNode: lastClonedMessage.id,
+ 				forkedFromConversationId: sourceConvId,
++				folderId: sourceConv.folderId,
+ 				mcpServerOverrides: sourceConv.mcpServerOverrides
+ 					? sourceConv.mcpServerOverrides.map((o: McpServerOverride) => ({
+ 							serverId: o.serverId,
+diff --git a/tools/server/webui/src/lib/stores/chat.svelte.ts b/tools/server/webui/src/lib/stores/chat.svelte.ts
+index 540d4fdb5..b274afd80 100644
+--- a/tools/server/webui/src/lib/stores/chat.svelte.ts
++++ b/tools/server/webui/src/lib/stores/chat.svelte.ts
+@@ -478,12 +478,20 @@ class ChatStore {
+ 		}
+ 		const currentConv = conversationsStore.activeConversation;
+ 		if (!currentConv) return;
++
++		// Conversations created up-front but never sent to (e.g. "New chat in folder")
++		// must go through the same root/system-message/auto-title flow as fresh chats.
++		// Note: must stay synchronous — awaiting here would let a concurrent route
++		// change clear the active conversation before the first addMessage call.
++		const treatAsNew =
++			isNewConversation || (!!activeConv && conversationsStore.activeMessages.length === 0);
++
+ 		this.showErrorDialog(null);
+ 		this.setChatLoading(currentConv.id, true);
+ 		this.clearChatStreaming(currentConv.id);
+ 		try {
+ 			let parentIdForUserMessage: string | undefined;
+-			if (isNewConversation) {
++			if (treatAsNew) {
+ 				const rootId = await DatabaseService.createRootMessage(currentConv.id);
+ 				const currentConfig = config();
+ 				const systemPrompt = currentConfig.systemMessage?.toString().trim();
+@@ -504,7 +512,7 @@ class ChatStore {
+ 				parentIdForUserMessage ?? '-1',
+ 				allExtras
+ 			);
+-			if (isNewConversation && content)
++			if (treatAsNew && content)
+ 				await conversationsStore.updateConversationName(
+ 					currentConv.id,
+ 					generateConversationTitle(content, Boolean(config().titleGenerationUseFirstLine))
+diff --git a/tools/server/webui/src/lib/stores/conversations.svelte.ts b/tools/server/webui/src/lib/stores/conversations.svelte.ts
+index 2d1d4e9c3..15be40c18 100644
+--- a/tools/server/webui/src/lib/stores/conversations.svelte.ts
++++ b/tools/server/webui/src/lib/stores/conversations.svelte.ts
+@@ -44,12 +44,7 @@ import {
+ 	MULTIPLE_UNDERSCORE_REGEX,
+ 	MCP_DEFAULT_ENABLED_LOCALSTORAGE_KEY
+ } from '$lib/constants';
+-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+-
+-export interface ConversationTreeItem {
+-	conversation: DatabaseConversation;
+-	depth: number;
+-}
++import { SvelteSet } from 'svelte/reactivity';
+ 
+ class ConversationsStore {
+ 	/**
+@@ -63,6 +58,9 @@ class ConversationsStore {
+ 	/** List of all conversations */
+ 	conversations = $state<DatabaseConversation[]>([]);
+ 
++	/** List of all conversation folders */
++	folders = $state<DatabaseFolder[]>([]);
++
+ 	/** Currently active conversation */
+ 	activeConversation = $state<DatabaseConversation | null>(null);
+ 
+@@ -137,7 +135,7 @@ class ConversationsStore {
+ 			// Remove once all users have migrated to the structured format.
+ 			await runLegacyMigration();
+ 
+-			await this.loadConversations();
++			await Promise.all([this.loadConversations(), this.loadFolders()]);
+ 			this.isInitialized = true;
+ 		} catch (error) {
+ 			console.error('Failed to initialize conversations:', error);
+@@ -234,14 +232,87 @@ class ConversationsStore {
+ 		this.conversations = conversations;
+ 	}
+ 
++	/**
++	 * Loads all folders from the database
++	 */
++	async loadFolders(): Promise<void> {
++		this.folders = await DatabaseService.getAllFolders();
++	}
++
++	/**
++	 *
++	 *
++	 * Folder CRUD
++	 *
++	 *
++	 */
++
++	/**
++	 * Creates a new folder
++	 * @param name - The name of the folder
++	 * @returns The created folder
++	 */
++	async createFolder(name: string): Promise<DatabaseFolder> {
++		const folder = await DatabaseService.createFolder(name);
++		this.folders = [...this.folders, folder];
++		return folder;
++	}
++
++	/**
++	 * Renames a folder
++	 * @param folderId - The folder ID to rename
++	 * @param name - The new name for the folder
++	 */
++	async renameFolder(folderId: string, name: string): Promise<void> {
++		await DatabaseService.renameFolder(folderId, name);
++		this.folders = this.folders.map((f) => (f.id === folderId ? { ...f, name } : f));
++	}
++
++	/**
++	 * Deletes a folder; its conversations move to uncategorized
++	 * @param folderId - The folder ID to delete
++	 */
++	async deleteFolder(folderId: string): Promise<void> {
++		await DatabaseService.deleteFolder(folderId);
++		this.folders = this.folders.filter((f) => f.id !== folderId);
++		this.conversations = this.conversations.map((c) =>
++			c.folderId === folderId ? { ...c, folderId: undefined } : c
++		);
++	}
++
++	/**
++	 * Moves a conversation (and its fork descendants) into a folder.
++	 * @param convId - The conversation ID to move
++	 * @param folderId - Target folder ID, or null for uncategorized
++	 */
++	async moveConversationToFolder(convId: string, folderId: string | null): Promise<void> {
++		try {
++			const movedIds = await DatabaseService.moveConversationToFolder(convId, folderId);
++			const moved = new Set(movedIds);
++
++			this.conversations = this.conversations.map((c) =>
++				moved.has(c.id) ? { ...c, folderId: folderId ?? undefined } : c
++			);
++
++			if (this.activeConversation && moved.has(this.activeConversation.id)) {
++				this.activeConversation = {
++					...this.activeConversation,
++					folderId: folderId ?? undefined
++				};
++			}
++		} catch (error) {
++			console.error('Failed to move conversation to folder:', error);
++		}
++	}
++
+ 	/**
+ 	 * Creates a new conversation and navigates to it
+ 	 * @param name - Optional name for the conversation
+ 	 * @returns The ID of the created conversation
+ 	 */
+-	async createConversation(name?: string): Promise<string> {
++	async createConversation(name?: string, folderId?: string): Promise<string> {
+ 		const conversationName = name || `Chat ${new Date().toLocaleString()}`;
+-		const conversation = await DatabaseService.createConversation(conversationName);
++		const conversation = await DatabaseService.createConversation(conversationName, folderId);
+ 
+ 		if (this.pendingMcpServerOverrides.length > 0) {
+ 			// Deep clone to plain objects (Svelte 5 $state uses Proxies which can't be cloned to IndexedDB)
+@@ -373,6 +444,8 @@ class ConversationsStore {
+ 
+ 			this.clearActiveConversation();
+ 			this.conversations = [];
++			await DatabaseService.deleteAllFolders();
++			this.folders = [];
+ 
+ 			toast.success('All conversations deleted');
+ 
+@@ -911,56 +984,7 @@ if (browser) {
+ }
+ 
+ export const conversations = () => conversationsStore.conversations;
++export const folders = () => conversationsStore.folders;
+ export const activeConversation = () => conversationsStore.activeConversation;
+ export const activeMessages = () => conversationsStore.activeMessages;
+ export const isConversationsInitialized = () => conversationsStore.isInitialized;
+-
+-/**
+- * Builds a flat tree of conversations with depth levels for nested forks.
+- * Accepts a pre-filtered list so search filtering stays in the component.
+- */
+-export function buildConversationTree(convs: DatabaseConversation[]): ConversationTreeItem[] {
+-	const childrenByParent = new SvelteMap<string, DatabaseConversation[]>();
+-	const forkIds = new SvelteSet<string>();
+-
+-	for (const conv of convs) {
+-		if (conv.forkedFromConversationId) {
+-			forkIds.add(conv.id);
+-
+-			const siblings = childrenByParent.get(conv.forkedFromConversationId) || [];
+-
+-			siblings.push(conv);
+-			childrenByParent.set(conv.forkedFromConversationId, siblings);
+-		}
+-	}
+-
+-	const result: ConversationTreeItem[] = [];
+-	const visited = new SvelteSet<string>();
+-
+-	function walk(conv: DatabaseConversation, depth: number) {
+-		visited.add(conv.id);
+-		result.push({ conversation: conv, depth });
+-
+-		const children = childrenByParent.get(conv.id);
+-		if (children) {
+-			children.sort((a, b) => b.lastModified - a.lastModified);
+-
+-			for (const child of children) {
+-				walk(child, depth + 1);
+-			}
+-		}
+-	}
+-
+-	const roots = convs.filter((c) => !forkIds.has(c.id));
+-	for (const root of roots) {
+-		walk(root, 0);
+-	}
+-
+-	for (const conv of convs) {
+-		if (!visited.has(conv.id)) {
+-			walk(conv, 1);
+-		}
+-	}
+-
+-	return result;
+-}
+diff --git a/tools/server/webui/src/lib/types/database.d.ts b/tools/server/webui/src/lib/types/database.d.ts
+index 2f96ef3f7..3041e8ecb 100644
+--- a/tools/server/webui/src/lib/types/database.d.ts
++++ b/tools/server/webui/src/lib/types/database.d.ts
+@@ -13,6 +13,14 @@ export interface DatabaseConversation {
+ 	name: string;
+ 	mcpServerOverrides?: McpServerOverride[];
+ 	forkedFromConversationId?: string;
++	/** Id of the folder this conversation belongs to; undefined = uncategorized */
++	folderId?: string;
++}
++
++export interface DatabaseFolder {
++	id: string;
++	name: string;
++	createdAt: number;
+ }
+ 
+ export interface DatabaseMessageExtraAudioFile {
+diff --git a/tools/server/webui/src/lib/types/index.ts b/tools/server/webui/src/lib/types/index.ts
+index 93a39f03d..cd2ba785f 100644
+--- a/tools/server/webui/src/lib/types/index.ts
++++ b/tools/server/webui/src/lib/types/index.ts
+@@ -64,6 +64,7 @@ export type {
+ 	DatabaseMessageExtraTextFile,
+ 	DatabaseMessageExtra,
+ 	DatabaseMessage,
++	DatabaseFolder,
+ 	ExportedConversation,
+ 	ExportedConversations
+ } from './database';
+diff --git a/tools/server/webui/src/lib/utils/folder-utils.ts b/tools/server/webui/src/lib/utils/folder-utils.ts
+new file mode 100644
+index 000000000..41f3fd82c
+--- /dev/null
++++ b/tools/server/webui/src/lib/utils/folder-utils.ts
+@@ -0,0 +1,103 @@
++import { SvelteMap, SvelteSet } from 'svelte/reactivity';
++
++export interface ConversationTreeItem {
++	conversation: DatabaseConversation;
++	depth: number;
++}
++
++export interface FolderConversationSection {
++	/** null represents the uncategorized section */
++	folder: DatabaseFolder | null;
++	tree: ConversationTreeItem[];
++}
++
++/**
++ * Builds a flat tree of conversations with depth levels for nested forks.
++ * Accepts a pre-filtered list so search filtering stays in the component.
++ */
++export function buildConversationTree(convs: DatabaseConversation[]): ConversationTreeItem[] {
++	const childrenByParent = new SvelteMap<string, DatabaseConversation[]>();
++	const forkIds = new SvelteSet<string>();
++
++	for (const conv of convs) {
++		if (conv.forkedFromConversationId) {
++			forkIds.add(conv.id);
++
++			const siblings = childrenByParent.get(conv.forkedFromConversationId) || [];
++
++			siblings.push(conv);
++			childrenByParent.set(conv.forkedFromConversationId, siblings);
++		}
++	}
++
++	const result: ConversationTreeItem[] = [];
++	const visited = new SvelteSet<string>();
++
++	function walk(conv: DatabaseConversation, depth: number) {
++		visited.add(conv.id);
++		result.push({ conversation: conv, depth });
++
++		const children = childrenByParent.get(conv.id);
++		if (children) {
++			children.sort((a, b) => b.lastModified - a.lastModified);
++
++			for (const child of children) {
++				walk(child, depth + 1);
++			}
++		}
++	}
++
++	const roots = convs.filter((c) => !forkIds.has(c.id));
++	for (const root of roots) {
++		walk(root, 0);
++	}
++
++	for (const conv of convs) {
++		if (!visited.has(conv.id)) {
++			walk(conv, 1);
++		}
++	}
++
++	return result;
++}
++
++/**
++ * Groups conversations into folder sections (folders sorted by name), with the
++ * uncategorized section last. Conversations pointing at unknown folders (e.g.
++ * imported from another device) are treated as uncategorized.
++ *
++ * @param convs - Pre-filtered list of conversations (folders stay intact in search mode)
++ * @param folders - All folders
++ * @returns Sections in render order; the last one always has folder === null
++ */
++export function buildFolderSections(
++	convs: DatabaseConversation[],
++	folders: DatabaseFolder[]
++): FolderConversationSection[] {
++	const sortedFolders = [...folders].sort((a, b) =>
++		a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
++	);
++
++	const validFolderIds = new SvelteSet(folders.map((f) => f.id));
++	const byFolder = new SvelteMap<string, DatabaseConversation[]>();
++	const uncategorized: DatabaseConversation[] = [];
++
++	for (const conv of convs) {
++		if (conv.folderId && validFolderIds.has(conv.folderId)) {
++			const members = byFolder.get(conv.folderId) || [];
++			members.push(conv);
++			byFolder.set(conv.folderId, members);
++		} else {
++			uncategorized.push(conv);
++		}
++	}
++
++	const sections: FolderConversationSection[] = sortedFolders.map((folder) => ({
++		folder,
++		tree: buildConversationTree(byFolder.get(folder.id) || [])
++	}));
++
++	sections.push({ folder: null, tree: buildConversationTree(uncategorized) });
++
++	return sections;
++}
+diff --git a/tools/server/webui/src/routes/+page.svelte b/tools/server/webui/src/routes/+page.svelte
+index e67a85abd..d62ce17a6 100644
+--- a/tools/server/webui/src/routes/+page.svelte
++++ b/tools/server/webui/src/routes/+page.svelte
+@@ -92,7 +92,7 @@
+ </script>
+ 
+ <svelte:head>
+-	<title>llama.cpp - AI Chat Interface</title>
++	<title>WebUI - ported from llama.cpp</title>
+ </svelte:head>
+ 
+ <ChatScreen showCenteredEmpty />
+diff --git a/tools/server/webui/src/routes/chat/[id]/+page.svelte b/tools/server/webui/src/routes/chat/[id]/+page.svelte
+index c0b2e0c5e..89c42a322 100644
+--- a/tools/server/webui/src/routes/chat/[id]/+page.svelte
++++ b/tools/server/webui/src/routes/chat/[id]/+page.svelte
+@@ -166,7 +166,7 @@
+ </script>
+ 
+ <svelte:head>
+-	<title>{activeConversation()?.name || 'Chat'} - llama.cpp</title>
++	<title>{activeConversation()?.name || 'Chat'} - WebUI</title>
+ </svelte:head>
+ 
+ <ChatScreen />
+diff --git a/tools/server/webui/tests/unit/folders.test.ts b/tools/server/webui/tests/unit/folders.test.ts
+new file mode 100644
+index 000000000..4eb13f1c0
+--- /dev/null
++++ b/tools/server/webui/tests/unit/folders.test.ts
+@@ -0,0 +1,120 @@
++import { describe, expect, it } from 'vitest';
++import { buildConversationTree, buildFolderSections } from '$lib/utils/folder-utils';
++
++const conv = (
++	id: string,
++	lastModified: number,
++	extra: Partial<DatabaseConversation> = {}
++): DatabaseConversation => ({
++	id,
++	name: id,
++	lastModified,
++	currNode: null,
++	...extra
++});
++
++const folder = (id: string, name: string): DatabaseFolder => ({
++	id,
++	name,
++	createdAt: 0
++});
++
++describe('buildConversationTree', () => {
++	it('nests forks under their parent with increasing depth', () => {
++		const tree = buildConversationTree([
++			conv('parent', 3),
++			conv('fork', 2, { forkedFromConversationId: 'parent' }),
++			conv('plain', 1)
++		]);
++
++		expect(tree.map((t) => [t.conversation.id, t.depth])).toEqual([
++			['parent', 0],
++			['fork', 1],
++			['plain', 0]
++		]);
++	});
++
++	it('places forks with a missing parent in the list at depth 1', () => {
++		const tree = buildConversationTree([conv('fork', 2, { forkedFromConversationId: 'gone' })]);
++
++		expect(tree.map((t) => [t.conversation.id, t.depth])).toEqual([['fork', 1]]);
++	});
++});
++
++describe('buildFolderSections', () => {
++	const alpha = folder('f-alpha', 'Alpha');
++	const beta = folder('f-beta', 'beta');
++
++	it('always ends with the uncategorized section', () => {
++		const sections = buildFolderSections([conv('a', 1)], [alpha]);
++
++		expect(sections).toHaveLength(2);
++		expect(sections[0].folder?.id).toBe('f-alpha');
++		expect(sections[1].folder).toBeNull();
++	});
++
++	it('sorts folders case-insensitively by name', () => {
++		const sections = buildFolderSections([], [beta, alpha]);
++
++		expect(sections.map((s) => s.folder?.id)).toEqual(['f-alpha', 'f-beta', undefined]);
++	});
++
++	it('keeps empty folders visible so they can still receive chats', () => {
++		const sections = buildFolderSections([conv('a', 1)], [alpha]);
++
++		expect(sections[0].tree).toEqual([]);
++	});
++
++	it('treats conversations pointing at a missing folder as uncategorized', () => {
++		const sections = buildFolderSections([conv('a', 1, { folderId: 'deleted-folder' })], [alpha]);
++
++		expect(sections[0].tree).toEqual([]);
++		expect(sections[1].tree.map((t) => t.conversation.id)).toEqual(['a']);
++	});
++
++	it('keeps a fork next to its parent inside the folder', () => {
++		const sections = buildFolderSections(
++			[
++				conv('parent', 3, { folderId: 'f-alpha' }),
++				conv('fork', 2, { folderId: 'f-alpha', forkedFromConversationId: 'parent' }),
++				conv('other', 1)
++			],
++			[alpha]
++		);
++
++		expect(sections[0].tree.map((t) => [t.conversation.id, t.depth])).toEqual([
++			['parent', 0],
++			['fork', 1]
++		]);
++		expect(sections[1].tree.map((t) => t.conversation.id)).toEqual(['other']);
++	});
++
++	it('leaves a fork whose parent lives elsewhere as an indented orphan', () => {
++		const sections = buildFolderSections(
++			[
++				conv('parent', 3, { folderId: 'f-alpha' }),
++				conv('fork', 2, { forkedFromConversationId: 'parent' })
++			],
++			[alpha]
++		);
++
++		expect(sections[1].tree.map((t) => [t.conversation.id, t.depth])).toEqual([['fork', 1]]);
++	});
++
++	it('lists all conversations under uncategorized when no folders exist', () => {
++		const sections = buildFolderSections([conv('a', 2), conv('b', 1)], []);
++
++		expect(sections).toHaveLength(1);
++		expect(sections[0].folder).toBeNull();
++		expect(sections[0].tree.map((t) => t.conversation.id)).toEqual(['a', 'b']);
++	});
++
++	it('only groups conversations from the passed-in (search-filtered) list', () => {
++		const all = [conv('a', 3, { folderId: 'f-alpha' }), conv('b', 2, { folderId: 'f-alpha' })];
++		const matched = all.filter((c) => c.name.includes('a'));
++
++		const sections = buildFolderSections(matched, [alpha]);
++
++		expect(sections[0].tree.map((t) => t.conversation.id)).toEqual(['a']);
++	});
++});

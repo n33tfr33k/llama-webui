@@ -5,6 +5,7 @@ README.md
 Dockerfile
 .dockerignore
 docker-compose.yml
+docker-compose.override.yml
 *.log
 *.pyc
 __pycache__/

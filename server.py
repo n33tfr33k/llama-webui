@@ -5,6 +5,10 @@ llama-webui: Standalone server for the llama.cpp Web UI frontend.
 Serves the pre-built Svelte UI and proxies /v1/* requests to any
 OpenAI-compatible backend (mlx-lm, llama.cpp, vLLM, Ollama, etc.).
 
+Conversation history is stored server-side in SQLite (--data-dir, default
+"conversation_data/") so every device sees the same chats. Use --no-history
+to fall back to per-browser IndexedDB storage.
+
 Usage:
     python server.py --backend http://localhost:8080
     python server.py --backend http://localhost:8080 --port 3000 --host 0.0.0.0
@@ -17,6 +21,8 @@ import mimetypes
 import os
 import posixpath
 import re
+import sqlite3
+import sys
 import time
 import urllib.parse
 from http import HTTPStatus
@@ -25,6 +31,8 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Optional
+
+from store import HistoryStore, StoreError
 
 logger = logging.getLogger("llama-webui")
 
@@ -467,6 +475,7 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
     backend_api_key = ""
     backend_api_key_header = "Authorization"
     props_overrides = {}
+    history_store: Optional[HistoryStore] = None
     start_time = time.time()
 
     def log_message(self, format, *args):
@@ -476,7 +485,8 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
 
     def _cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods",
+                         "GET, POST, PUT, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "*")
         self.send_header("Access-Control-Max-Age", "86400")
 
@@ -495,6 +505,8 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
             self._handle_props()
         elif path == "/slots":
             self._handle_slots()
+        elif path == "/history" or path.startswith("/history/"):
+            self._handle_history("GET")
         elif path.startswith("/v1/"):
             proxy_stream(self, self.backend_url,
                          self.backend_api_key, self.backend_api_key_header)
@@ -507,7 +519,9 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
-        if path.startswith("/v1/"):
+        if path == "/history" or path.startswith("/history/"):
+            self._handle_history("POST")
+        elif path.startswith("/v1/"):
             proxy_stream(self, self.backend_url,
                          self.backend_api_key, self.backend_api_key_header)
         else:
@@ -515,7 +529,19 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         path = urllib.parse.urlparse(self.path).path
-        if path.startswith("/v1/"):
+        if path == "/history" or path.startswith("/history/"):
+            self._handle_history("PUT")
+        elif path.startswith("/v1/"):
+            proxy_stream(self, self.backend_url,
+                         self.backend_api_key, self.backend_api_key_header)
+        else:
+            self.send_error(404, "Not Found")
+
+    def do_PATCH(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/history" or path.startswith("/history/"):
+            self._handle_history("PATCH")
+        elif path.startswith("/v1/"):
             proxy_stream(self, self.backend_url,
                          self.backend_api_key, self.backend_api_key_header)
         else:
@@ -523,7 +549,9 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urllib.parse.urlparse(self.path).path
-        if path.startswith("/v1/"):
+        if path == "/history" or path.startswith("/history/"):
+            self._handle_history("DELETE")
+        elif path.startswith("/v1/"):
             proxy_stream(self, self.backend_url,
                          self.backend_api_key, self.backend_api_key_header)
         else:
@@ -534,6 +562,10 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
     def _handle_props(self):
         props = dict(DEFAULT_PROPS)
         props.update(self.props_overrides)
+        if self.history_store is not None:
+            # Frontend DatabaseService facade: HTTP-backed storage instead of
+            # browser IndexedDB (see server-side.md).
+            props["serverPersistence"] = True
         # Try to discover the active model path from backend
         try:
             model_path = self._discover_model_path()
@@ -571,6 +603,206 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
     def _handle_slots(self):
         self._json_response([{"id": 0, "is_processing": False}])
 
+    # -- History API (/history/*) --
+    #
+    # One route per DatabaseService method (see server-side.md). A 200 body is
+    # always the method's return value (null for "undefined", {} for void);
+    # failures use 4xx/5xx with {"error": msg}, so the frontend adapter stays thin.
+
+    def _handle_history(self, method: str) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        store = self.history_store
+        if store is None:
+            self._json_response({"error": "history is disabled"},
+                                HTTPStatus.NOT_FOUND)
+            return
+        try:
+            body = self._read_json_body() \
+                if method in ("POST", "PUT", "PATCH", "DELETE") else None
+            self._route_history(store, method, path, body if body is not None else {})
+        except StoreError as e:
+            self._json_response({"error": str(e)}, HTTPStatus.BAD_REQUEST)
+        except Exception as e:  # noqa: BLE001 — one request must not kill a worker thread
+            logger.exception("history error for %s %s", method, path)
+            self._json_response({"error": f"internal error: {e}"},
+                                HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _route_history(self, store: HistoryStore, method: str, path: str,
+                       body: dict) -> None:
+        parts = [p for p in path[len("/history"):].split("/") if p]
+        if not parts:
+            self._json_response({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        coll, rest = parts[0], parts[1:]
+
+        if coll == "conversations":
+            self._route_conversations(store, method, rest, body)
+        elif coll == "messages":
+            self._route_messages(store, method, rest, body)
+        elif coll == "folders":
+            self._route_folders(store, method, rest, body)
+        elif coll == "saved-prompts":
+            self._route_saved_prompts(store, method, rest, body)
+        else:
+            self._json_response({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+    def _route_conversations(self, store, method, parts, body):
+        if not parts:
+            if method == "GET":
+                self._json_response(store.getAllConversations())
+            elif method == "POST":
+                self._json_response(store.createConversation(
+                    body.get("name", ""), body.get("folderId") or None))
+            elif method == "DELETE":
+                store.deleteAllConversations()
+                self._json_response({})
+            else:
+                self._history_not_found()
+            return
+
+        if parts == ["import"]:
+            if method == "POST":
+                data = body if isinstance(body, list) else body.get("data", [])
+                self._json_response(store.importConversations(data))
+            else:
+                self._history_not_found()
+            return
+
+        conv_id = urllib.parse.unquote(parts[0])
+        if len(parts) == 1:
+            if method == "GET":
+                # null == undefined: getConversation may legitimately miss
+                self._json_response(store.getConversation(conv_id))
+            elif method == "PATCH":
+                store.updateConversation(conv_id, body)
+                self._json_response({})
+            elif method == "DELETE":
+                store.deleteConversation(conv_id,
+                                         bool(body.get("deleteWithForks")))
+                self._json_response({})
+            else:
+                self._history_not_found()
+            return
+
+        if len(parts) == 2:
+            sub = parts[1]
+            if sub == "messages" and method == "GET":
+                self._json_response(store.getConversationMessages(conv_id))
+            elif sub == "fork" and method == "POST":
+                self._json_response(store.forkConversation(conv_id, body.get("atMessageId"), {
+                    "name": body.get("name", ""),
+                    "includeAttachments": bool(body.get("includeAttachments")),
+                }))
+            elif sub == "move" and method == "POST":
+                self._json_response({"moved": store.moveConversationToFolder(
+                    conv_id, body.get("folderId") or None)})
+            elif sub == "current-node" and method == "PUT":
+                store.updateCurrentNode(conv_id, body.get("nodeId", ""))
+                self._json_response({})
+            else:
+                self._history_not_found()
+            return
+
+        self._history_not_found()
+
+    def _route_messages(self, store, method, parts, body):
+        if len(parts) == 1:
+            seg = parts[0]
+            if method == "POST" and seg == "branch":
+                self._json_response(store.createMessageBranch(
+                    body.get("message") or {}, body.get("parentId")))
+            elif method == "POST" and seg == "root":
+                self._json_response({"id": store.createRootMessage(body.get("convId", ""))})
+            elif method == "POST" and seg == "system":
+                self._json_response(store.createSystemMessage(
+                    body.get("convId", ""), body.get("systemPrompt", ""),
+                    body.get("parentId")))
+            elif method == "PATCH":
+                store.updateMessage(seg, body)
+                self._json_response({})
+            elif method == "DELETE":
+                store.deleteMessage(seg)
+                self._json_response({})
+            else:
+                self._history_not_found()
+            return
+
+        if len(parts) == 2 and parts[1] == "cascade" and method == "POST":
+            self._json_response({"deleted": store.deleteMessageCascading(
+                body.get("conversationId", ""), parts[0])})
+            return
+
+        self._history_not_found()
+
+    def _route_folders(self, store, method, parts, body):
+        if not parts:
+            if method == "GET":
+                self._json_response(store.getAllFolders())
+            elif method == "POST":
+                self._json_response(store.createFolder(body.get("name", "")))
+            elif method == "DELETE":
+                store.deleteAllFolders()
+                self._json_response({})
+            else:
+                self._history_not_found()
+            return
+
+        if len(parts) == 1:
+            folder_id = urllib.parse.unquote(parts[0])
+            if method == "PATCH":
+                store.renameFolder(folder_id, body.get("name", ""))
+                self._json_response({})
+            elif method == "DELETE":
+                store.deleteFolder(folder_id)
+                self._json_response({})
+            else:
+                self._history_not_found()
+            return
+
+        self._history_not_found()
+
+    def _route_saved_prompts(self, store, method, parts, body):
+        if not parts:
+            if method == "GET":
+                self._json_response(store.getAllSavedPrompts())
+            elif method == "POST":
+                self._json_response(store.createSavedPrompt(
+                    body.get("name", ""), body.get("content", "")))
+            else:
+                self._history_not_found()
+            return
+
+        if len(parts) == 1:
+            prompt_id = urllib.parse.unquote(parts[0])
+            if method == "PATCH":
+                if "name" in body:
+                    store.renameSavedPrompt(prompt_id, body.get("name") or "")
+                if "content" in body:
+                    store.setSavedPromptContent(prompt_id, body.get("content") or "")
+                self._json_response({})
+            elif method == "DELETE":
+                store.deleteSavedPrompt(prompt_id)
+                self._json_response({})
+            else:
+                self._history_not_found()
+            return
+
+        self._history_not_found()
+
+    def _history_not_found(self):
+        self._json_response({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+    def _read_json_body(self):
+        """Read and parse the request body as JSON; None when absent/invalid."""
+        content_length = self.headers.get("Content-Length")
+        if not content_length:
+            return None
+        try:
+            raw = self.rfile.read(int(content_length))
+            return json.loads(raw.decode("utf-8")) if raw else None
+        except (ValueError, UnicodeDecodeError):
+            return None
+
     # -- Helpers --
 
     def _json_response(self, data, status=HTTPStatus.OK):
@@ -585,6 +817,7 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
 
 def create_handler(backend_url: str, backend_api_key: str = "",
                    backend_api_key_header: str = "Authorization",
+                   history_store: Optional[HistoryStore] = None,
                    **props_overrides):
     """Factory to create a handler class with configured backend_url."""
     return type(
@@ -594,6 +827,7 @@ def create_handler(backend_url: str, backend_api_key: str = "",
             "backend_url": backend_url,
             "backend_api_key": backend_api_key,
             "backend_api_key_header": backend_api_key_header,
+            "history_store": history_store,
             "props_overrides": props_overrides,
         },
     )
@@ -655,6 +889,20 @@ def main():
         help="Default context size (default: 8192, env: LLAMA_WEBUI_CTX_SIZE)",
     )
     parser.add_argument(
+        "--data-dir",
+        default=os.environ.get("LLAMA_WEBUI_DATA_DIR", "conversation_data"),
+        help="Directory for server-side conversation history (SQLite). "
+             "Enabled by default; in Docker, bind-mount this path. "
+             "(default: conversation_data, env: LLAMA_WEBUI_DATA_DIR)",
+    )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        default=os.environ.get("LLAMA_WEBUI_NO_HISTORY", "").lower() in ("1", "true", "yes"),
+        help="Disable server-side history: chats stay in each browser's "
+             "IndexedDB (env: LLAMA_WEBUI_NO_HISTORY)",
+    )
+    parser.add_argument(
         "--verbose", "-v",
         action="store_true",
         default=os.environ.get("LLAMA_WEBUI_VERBOSE", "").lower() in ("1", "true", "yes"),
@@ -670,6 +918,19 @@ def main():
         datefmt="%H:%M:%S",
     )
 
+    # Server-side history (SQLite). Enabled by default; on failure we exit
+    # loudly — silently running without the DB would look like empty history.
+    history_store = None
+    if args.no_history or not args.data_dir.strip():
+        logger.info("History: disabled — chats stay in each browser's IndexedDB")
+    else:
+        try:
+            history_store = HistoryStore(args.data_dir)
+        except (OSError, sqlite3.Error) as e:
+            logger.error("Cannot use history directory %r: %s", args.data_dir, e)
+            logger.error("Choose a writable --data-dir, or pass --no-history.")
+            sys.exit(1)
+
     props_overrides = {
         "modalities": {"vision": args.vision, "audio": args.audio},
         "default_generation_settings": {
@@ -682,6 +943,7 @@ def main():
         backend_url=args.backend.rstrip("/"),
         backend_api_key=args.backend_api_key.strip(),
         backend_api_key_header=args.backend_api_key_header.strip(),
+        history_store=history_store,
         **props_overrides,
     )
 
@@ -690,6 +952,11 @@ def main():
     logger.info("llama-webui starting on http://%s:%d", args.host, args.port)
     logger.info("Proxying /v1/* to backend: %s", args.backend)
     logger.info("Modalities: vision=%s, audio=%s", args.vision, args.audio)
+    if history_store is not None:
+        logger.info("History: server-side SQLite in %s (any device shares it)",
+                    history_store.path.parent)
+    else:
+        logger.info("History: disabled (/history not served, browser IndexedDB only)")
     if args.backend_api_key.strip():
         logger.info("Backend API key: configured (sent as %s)",
                     _auth_header_name(args.backend_api_key_header.strip()))

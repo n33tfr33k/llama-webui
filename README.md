@@ -37,6 +37,10 @@ cd llama-webui
 # Only needed when the backend requires an API key
 cp .env.example .env && chmod 600 .env
 
+# Chat history is bind-mounted from ./conversation_data; the container runs
+# as uid 10001, so create the directory with an owner it can write to
+sudo install -d -m 0700 -o 10001 -g 10001 conversation_data
+
 docker compose up -d --build
 curl localhost:3000/health        # {"status":"ok", ...}
 ```
@@ -71,6 +75,16 @@ runtime without entering git or an image layer. The container binds `0.0.0.0:300
 and is published on host port `3000` — retune `ports:` in `docker-compose.yml` if
 that is taken.
 
+Chat history is stored at `/app/conversation_data` inside the container and
+bind-mounted to `./conversation_data` beside the compose file, so chats survive
+rebuilds. The container runs as uid 10001 and `server.py` exits rather than
+run with an unwritable data directory, so create the host directory with that
+owner once:
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 conversation_data
+```
+
 ## What you get
 
 The real llama.cpp interface, with that project's C++ server replaced by a proxy:
@@ -84,6 +98,7 @@ The real llama.cpp interface, with that project's C++ server replaced by a proxy
 - Dark and light themes, following the system preference
 - A model selector populated from the backend's `/v1/models`
 - Keyboard shortcuts
+- Chat history stored server-side, so every device sees the same conversations
 
 ![The same conversation in light theme](assets/readme/chat-light.png)
 
@@ -100,6 +115,7 @@ MLX is excellent on Apple Silicon but had no polished chat UI. llama.cpp's Web U
 - **SSE injection** — the proxy adds `timings` (tokens/sec stats) and renames `delta.reasoning` to `delta.reasoning_content`, so backends using OpenAI's field naming work unchanged.
 - **Line-by-line streaming** — each SSE event is forwarded as it arrives, with no batching.
 - **Model discovery** — `/props` reports the model discovered from the backend's `/v1/models`.
+- **Chat history** — `/history/*` endpoints keep conversations, folders and saved prompts in a SQLite database under `--data-dir`, shared by every device that loads the UI.
 - **Stubs** — `/slots` returns a minimal response for interface compatibility.
 
 ## Usage
@@ -118,6 +134,8 @@ python server.py [OPTIONS]
 | `--vision` | off | `LLAMA_WEBUI_VISION=1` | Enable vision (image upload) |
 | `--audio` | off | `LLAMA_WEBUI_AUDIO=1` | Enable audio (voice input) |
 | `--ctx-size` | `8192` | `LLAMA_WEBUI_CTX_SIZE` | Default context window |
+| `--data-dir` | `conversation_data` | `LLAMA_WEBUI_DATA_DIR` | Directory holding the server-side chat history (SQLite) |
+| `--no-history` | off | `LLAMA_WEBUI_NO_HISTORY=1` | Keep chats in the browser only (IndexedDB), as upstream does |
 | `--verbose` / `-v` | off | `LLAMA_WEBUI_VERBOSE=1` | Debug logging |
 
 ```bash
@@ -136,7 +154,44 @@ python server.py --backend http://localhost:8080 \
 
 # Public-facing (put an auth proxy in front)
 python server.py --host 0.0.0.0 --port 3000
+
+# Keep history on a disk made for it, or opt out entirely
+python server.py --data-dir /var/lib/llama-webui/history
+python server.py --no-history
 ```
+
+## Chat history
+
+Upstream's Web UI keeps conversations in the browser you happened to chat from.
+Here they live on the server instead: a SQLite database under `--data-dir`,
+shared by every device that loads the UI. Messages — including image and file
+attachments — plus sidebar folders and saved system prompts all travel with it.
+Preferences stay per-device in the browser: theme, API key, favorite models,
+chat defaults.
+
+Pass `--no-history` to opt out and get upstream's behavior back, chats pinned
+to each browser.
+
+**Single user, no auth.** Anyone who can reach the port can read and write
+every conversation. That makes `--host 0.0.0.0` a bigger deal than it used to
+be: it now exposes the whole history, not just whichever browser held it. Put
+an authenticating proxy in front if the network is not yours.
+
+**Backups are the data directory.** SQLite runs in WAL mode, so copy it while
+the server is stopped, not mid-write:
+
+```bash
+docker compose stop
+cp -a conversation_data conversation_data.$(date +%F)
+docker compose start
+```
+
+**Upgrading a browser that has old chats.** If this server's history is still
+empty while the browser holds conversations from the browser-only days, the
+sidebar shows a one-time banner offering to import them. Nothing moves without
+you clicking Import, and dismissing the offer is remembered. The import uses
+the standard JSON format, which does not carry folders or saved prompts —
+recreate those once, everywhere you expect them.
 
 ## Notes
 

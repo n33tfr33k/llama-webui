@@ -13,6 +13,13 @@ services:
         required: false
     ports:
       - "3000:3000"
+    # Chat history lives server-side in SQLite under --data-dir (default
+    # /app/conversation_data). Bind-mounting it keeps conversations across
+    # image rebuilds and puts them on the host where backups can find them.
+    # The container runs as uid 10001, so create the host directory once:
+    #   sudo install -d -m 0700 -o 10001 -g 10001 conversation_data
+    volumes:
+      - ./conversation_data:/app/conversation_data
     # Defaults come from server.py (see README): port 3000, backend
     # http://localhost:8080. Inside a container "localhost" is the container
     # itself, so point LLAMA_WEBUI_BACKEND at a reachable backend to use one —

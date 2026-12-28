@@ -3,4 +3,5 @@ __pycache__/
 *.log
 .env
 docker-compose.override.yml
+conversation_data/
 .DS_Store

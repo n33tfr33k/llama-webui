@@ -150,7 +150,7 @@ python server.py --host 0.0.0.0 --port 3000
 The UI in `public/` is **not** stock llama.cpp: it is built from the upstream
 revision pinned in [`upstream/BASELINE`](upstream/BASELINE)
 with the local changes in [`upstream/webui.patch`](upstream/webui.patch)
-applied (conversation folders, branding). Copying a vanilla llama.cpp build over
+applied (conversation folders, saved system prompts, branding). Copying a vanilla llama.cpp build over
 `public/` would silently drop those changes.
 
 To rebuild or bump the upstream version, follow

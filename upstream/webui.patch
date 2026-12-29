@@ -1,20 +1,22 @@
 diff --git a/tools/server/webui/src/app.d.ts b/tools/server/webui/src/app.d.ts
-index 73287d91b..3bd044172 100644
+index 73287d91b..46e50f766 100644
 --- a/tools/server/webui/src/app.d.ts
 +++ b/tools/server/webui/src/app.d.ts
-@@ -37,6 +37,7 @@ import type {
+@@ -37,6 +37,8 @@ import type {
  	ChatMessageTimings,
  	// Database types
  	DatabaseConversation,
 +	DatabaseFolder,
++	DatabaseSavedPrompt,
  	DatabaseMessage,
  	DatabaseMessageExtra,
  	DatabaseMessageExtraAudioFile,
-@@ -101,6 +102,7 @@ declare global {
+@@ -101,6 +103,8 @@ declare global {
  		ChatUploadedFile,
  		// Database types
  		DatabaseConversation,
 +		DatabaseFolder,
++		DatabaseSavedPrompt,
  		DatabaseMessage,
  		DatabaseMessageExtra,
  		DatabaseMessageExtraAudioFile,
@@ -30,11 +32,557 @@ index 1391f8848..d5d963e45 100644
  		%sveltekit.head%
  	</head>
  	<body data-sveltekit-preload-data="hover">
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatForm.svelte b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatForm.svelte
+index 4a1ab29b7..91db04101 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatForm.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatForm.svelte
+@@ -60,7 +60,10 @@
+ 		onFilesAdd?: (files: File[]) => void;
+ 		onStop?: () => void;
+ 		onSubmit?: () => void;
+-		onSystemPromptClick?: (draft: { message: string; files: ChatUploadedFile[] }) => void;
++		onSystemPromptClick?: (
++			draft: { message: string; files: ChatUploadedFile[] },
++			presetContent?: string
++		) => void;
+ 		onUploadedFileRemove?: (fileId: string) => void;
+ 		onUploadedFilesChange?: (files: ChatUploadedFile[]) => void;
+ 		onValueChange?: (value: string) => void;
+@@ -634,6 +637,8 @@
+ 				onMicClick={handleMicClick}
+ 				{onStop}
+ 				onSystemPromptClick={() => onSystemPromptClick?.({ message: value, files: uploadedFiles })}
++				onSystemPromptPresetClick={(content) =>
++					onSystemPromptClick?.({ message: value, files: uploadedFiles }, content)}
+ 				onMcpPromptClick={showMcpPromptButton ? () => (isPromptPickerOpen = true) : undefined}
+ 				onMcpResourcesClick={() => (isResourceDialogOpen = true)}
+ 			/>
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsDropdown.svelte b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsDropdown.svelte
+index b9bb5b7e3..abb028c60 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsDropdown.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsDropdown.svelte
+@@ -1,6 +1,6 @@
+ <script lang="ts">
+ 	import { page } from '$app/state';
+-	import { Plus, MessageSquare, Settings, Zap, FolderOpen } from '@lucide/svelte';
++	import { Plus, MessageSquare, Settings, Zap, FolderOpen, BookMarked } from '@lucide/svelte';
+ 	import { Button } from '$lib/components/ui/button';
+ 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+ 	import * as Tooltip from '$lib/components/ui/tooltip';
+@@ -9,6 +9,7 @@
+ 	import { McpLogo, DropdownMenuSearchable } from '$lib/components/app';
+ 	import { conversationsStore } from '$lib/stores/conversations.svelte';
+ 	import { mcpStore } from '$lib/stores/mcp.svelte';
++	import { savedPromptsStore } from '$lib/stores/saved-prompts.svelte';
+ 
+ 	import { HealthCheckStatus } from '$lib/enums';
+ 	import type { MCPServerSettingsEntry } from '$lib/types';
+@@ -22,6 +23,7 @@
+ 		hasMcpResourcesSupport?: boolean;
+ 		onFileUpload?: () => void;
+ 		onSystemPromptClick?: () => void;
++		onSystemPromptPresetClick?: (content: string) => void;
+ 		onMcpPromptClick?: () => void;
+ 		onMcpSettingsClick?: () => void;
+ 		onMcpResourcesClick?: () => void;
+@@ -36,6 +38,7 @@
+ 		hasMcpResourcesSupport = false,
+ 		onFileUpload,
+ 		onSystemPromptClick,
++		onSystemPromptPresetClick,
+ 		onMcpPromptClick,
+ 		onMcpSettingsClick,
+ 		onMcpResourcesClick
+@@ -98,6 +101,27 @@
+ 		onMcpResourcesClick?.();
+ 	}
+ 
++	let savedPromptSearchQuery = $state('');
++	let sortedSavedPrompts = $derived(savedPromptsStore.sorted);
++	let filteredSavedPrompts = $derived(
++		savedPromptSearchQuery.trim()
++			? sortedSavedPrompts.filter((p) =>
++					p.name.toLowerCase().includes(savedPromptSearchQuery.toLowerCase())
++				)
++			: sortedSavedPrompts
++	);
++
++	function handleSystemPromptSubMenuOpen(open: boolean) {
++		if (open) {
++			savedPromptSearchQuery = '';
++		}
++	}
++
++	function handleSystemPromptPresetClick(content: string) {
++		dropdownOpen = false;
++		onSystemPromptPresetClick?.(content);
++	}
++
+ 	const fileUploadTooltipText = 'Add files, system prompt or MCP Servers';
+ </script>
+ 
+@@ -232,6 +256,39 @@
+ 				</Tooltip.Content>
+ 			</Tooltip.Root>
+ 
++			{#if sortedSavedPrompts.length > 0}
++				<DropdownMenu.Sub onOpenChange={handleSystemPromptSubMenuOpen}>
++					<DropdownMenu.SubTrigger class="flex cursor-pointer items-center gap-2">
++						<BookMarked class="h-4 w-4" />
++
++						<span>System prompts</span>
++					</DropdownMenu.SubTrigger>
++
++					<DropdownMenu.SubContent class="w-64">
++						<DropdownMenuSearchable
++							placeholder="Search prompts..."
++							bind:searchValue={savedPromptSearchQuery}
++							emptyMessage="No prompts match"
++							isEmpty={filteredSavedPrompts.length === 0}
++						>
++							<div class="max-h-64 overflow-y-auto">
++								{#each filteredSavedPrompts as prompt (prompt.id)}
++									<button
++										type="button"
++										class="flex w-full items-center gap-2 rounded-sm px-2 py-2 text-left text-sm transition-colors hover:bg-accent"
++										onclick={() => handleSystemPromptPresetClick(prompt.content)}
++									>
++										<BookMarked class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
++
++										<span class="truncate">{prompt.name}</span>
++									</button>
++								{/each}
++							</div>
++						</DropdownMenuSearchable>
++					</DropdownMenu.SubContent>
++				</DropdownMenu.Sub>
++			{/if}
++
+ 			<DropdownMenu.Separator />
+ 
+ 			<DropdownMenu.Sub onOpenChange={handleMcpSubMenuOpen}>
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsSheet.svelte b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsSheet.svelte
+index bf643dd7f..17f086eaa 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsSheet.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActionAttachmentsSheet.svelte
+@@ -1,9 +1,10 @@
+ <script lang="ts">
+-	import { Plus, MessageSquare, Zap, FolderOpen } from '@lucide/svelte';
++	import { Plus, MessageSquare, Zap, FolderOpen, BookMarked } from '@lucide/svelte';
+ 	import { Button } from '$lib/components/ui/button';
+ 	import * as Sheet from '$lib/components/ui/sheet';
+ 	import { FILE_TYPE_ICONS } from '$lib/constants';
+ 	import { McpLogo } from '$lib/components/app';
++	import { savedPromptsStore } from '$lib/stores/saved-prompts.svelte';
+ 
+ 	interface Props {
+ 		class?: string;
+@@ -14,6 +15,7 @@
+ 		hasMcpResourcesSupport?: boolean;
+ 		onFileUpload?: () => void;
+ 		onSystemPromptClick?: () => void;
++		onSystemPromptPresetClick?: (content: string) => void;
+ 		onMcpPromptClick?: () => void;
+ 		onMcpSettingsClick?: () => void;
+ 		onMcpResourcesClick?: () => void;
+@@ -28,6 +30,7 @@
+ 		hasMcpResourcesSupport = false,
+ 		onFileUpload,
+ 		onSystemPromptClick,
++		onSystemPromptPresetClick,
+ 		onMcpPromptClick,
+ 		onMcpSettingsClick,
+ 		onMcpResourcesClick
+@@ -59,6 +62,13 @@
+ 		onSystemPromptClick?.();
+ 	}
+ 
++	let sortedSavedPrompts = $derived(savedPromptsStore.sorted);
++
++	function handleSheetSystemPromptPresetClick(content: string) {
++		sheetOpen = false;
++		onSystemPromptPresetClick?.(content);
++	}
++
+ 	const fileUploadTooltipText = 'Add files, system prompt or MCP Servers';
+ 
+ 	const sheetItemClass =
+@@ -143,6 +153,26 @@
+ 					<span>System Message</span>
+ 				</button>
+ 
++				{#if sortedSavedPrompts.length > 0}
++					<p
++						class="px-3 pt-2 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase"
++					>
++						Saved system prompts
++					</p>
++
++					{#each sortedSavedPrompts as prompt (prompt.id)}
++						<button
++							type="button"
++							class={sheetItemClass}
++							onclick={() => handleSheetSystemPromptPresetClick(prompt.content)}
++						>
++							<BookMarked class="h-4 w-4 shrink-0 text-muted-foreground" />
++
++							<span class="truncate">{prompt.name}</span>
++						</button>
++					{/each}
++				{/if}
++
+ 				<button type="button" class={sheetItemClass} onclick={handleMcpSettingsClick}>
+ 					<McpLogo class="h-4 w-4 shrink-0" />
+ 
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActions.svelte b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActions.svelte
+index 54384edfc..d7029519e 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActions.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatForm/ChatFormActions/ChatFormActions.svelte
+@@ -34,6 +34,7 @@
+ 		onMicClick?: () => void;
+ 		onStop?: () => void;
+ 		onSystemPromptClick?: () => void;
++		onSystemPromptPresetClick?: (content: string) => void;
+ 		onMcpPromptClick?: () => void;
+ 		onMcpResourcesClick?: () => void;
+ 	}
+@@ -50,6 +51,7 @@
+ 		onMicClick,
+ 		onStop,
+ 		onSystemPromptClick,
++		onSystemPromptPresetClick,
+ 		onMcpPromptClick,
+ 		onMcpResourcesClick
+ 	}: Props = $props();
+@@ -199,6 +201,7 @@
+ 				{hasMcpResourcesSupport}
+ 				{onFileUpload}
+ 				{onSystemPromptClick}
++				{onSystemPromptPresetClick}
+ 				{onMcpPromptClick}
+ 				{onMcpResourcesClick}
+ 				onMcpSettingsClick={() => chatSettingsDialog.open(SETTINGS_SECTION_TITLES.MCP)}
+@@ -212,6 +215,7 @@
+ 				{hasMcpResourcesSupport}
+ 				{onFileUpload}
+ 				{onSystemPromptClick}
++				{onSystemPromptPresetClick}
+ 				{onMcpPromptClick}
+ 				{onMcpResourcesClick}
+ 				onMcpSettingsClick={() => chatSettingsDialog.open(SETTINGS_SECTION_TITLES.MCP)}
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatMessages/ChatMessageSystem.svelte b/tools/server/webui/src/lib/components/app/chat/ChatMessages/ChatMessageSystem.svelte
+index a27616f9b..a3093b7d2 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatMessages/ChatMessageSystem.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatMessages/ChatMessageSystem.svelte
+@@ -8,6 +8,7 @@
+ 	import { config } from '$lib/stores/settings.svelte';
+ 	import { isIMEComposing } from '$lib/utils';
+ 	import ChatMessageActions from './ChatMessageActions.svelte';
++	import SavedPromptToolbar from './SavedPromptToolbar.svelte';
+ 	import { KeyboardKey, MessageRole } from '$lib/enums';
+ 
+ 	interface Props {
+@@ -114,6 +115,12 @@
+ 				placeholder="Edit system message..."
+ 			></textarea>
+ 
++			<SavedPromptToolbar
++				class="mt-2"
++				getContent={() => editCtx.editedContent}
++				onApply={(content) => editCtx.setContent(content)}
++			/>
++
+ 			<div class="mt-2 flex justify-end gap-2">
+ 				<Button class="h-8 px-3" onclick={editCtx.cancel} size="sm" variant="outline">
+ 					<X class="mr-1 h-3 w-3" />
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatMessages/SavedPromptToolbar.svelte b/tools/server/webui/src/lib/components/app/chat/ChatMessages/SavedPromptToolbar.svelte
+new file mode 100644
+index 000000000..1344607e5
+--- /dev/null
++++ b/tools/server/webui/src/lib/components/app/chat/ChatMessages/SavedPromptToolbar.svelte
+@@ -0,0 +1,259 @@
++<script lang="ts">
++	import { Pencil, Trash2, BookmarkPlus, BookMarked, Check } from '@lucide/svelte';
++	import { Button } from '$lib/components/ui/button';
++	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
++	import { DialogConfirmation } from '$lib/components/app';
++	import Input from '$lib/components/ui/input/input.svelte';
++	import { savedPromptsStore } from '$lib/stores/saved-prompts.svelte';
++	import { findSavedPromptByName } from '$lib/utils/saved-prompts';
++
++	interface Props {
++		class?: string;
++		/** Current draft text of the system message being edited */
++		getContent: () => string;
++		/** Replace the draft text with a saved prompt's content */
++		onApply: (content: string) => void;
++	}
++
++	let { class: className = '', getContent, onApply }: Props = $props();
++
++	let dropdownOpen = $state(false);
++
++	let showSaveDialog = $state(false);
++	let newPromptName = $state('');
++
++	let showOverwriteDialog = $state(false);
++	let overwriteTarget = $state<DatabaseSavedPrompt | null>(null);
++
++	let showRenameDialog = $state(false);
++	let renameTarget = $state<DatabaseSavedPrompt | null>(null);
++	let renamedName = $state('');
++
++	let showDeleteDialog = $state(false);
++	let deleteTarget = $state<DatabaseSavedPrompt | null>(null);
++
++	let sortedPrompts = $derived(savedPromptsStore.sorted);
++
++	function handleApply(prompt: DatabaseSavedPrompt) {
++		dropdownOpen = false;
++		onApply(prompt.content);
++	}
++
++	function handleSaveClick() {
++		dropdownOpen = false;
++		newPromptName = '';
++		showSaveDialog = true;
++	}
++
++	function handleConfirmSave() {
++		const name = newPromptName.trim();
++		if (!name) return;
++
++		const content = getContent();
++		if (!content.trim()) return;
++
++		const existing = findSavedPromptByName(savedPromptsStore.prompts, name);
++
++		if (existing) {
++			overwriteTarget = existing;
++			showSaveDialog = false;
++			showOverwriteDialog = true;
++
++			return;
++		}
++
++		savedPromptsStore.createPrompt(name, content);
++		showSaveDialog = false;
++	}
++
++	function handleConfirmOverwrite() {
++		if (overwriteTarget) {
++			const targetId = overwriteTarget.id;
++			const content = getContent();
++			showOverwriteDialog = false;
++			overwriteTarget = null;
++
++			savedPromptsStore.setPromptContent(targetId, content);
++		}
++	}
++
++	function handleRenameClick(prompt: DatabaseSavedPrompt) {
++		dropdownOpen = false;
++		renameTarget = prompt;
++		renamedName = prompt.name;
++		showRenameDialog = true;
++	}
++
++	function handleConfirmRename() {
++		if (!renamedName.trim() || !renameTarget) return;
++
++		const promptId = renameTarget.id;
++		const name = renamedName.trim();
++		showRenameDialog = false;
++		renameTarget = null;
++
++		savedPromptsStore.renamePrompt(promptId, name);
++	}
++
++	function handleDeleteClick(prompt: DatabaseSavedPrompt) {
++		dropdownOpen = false;
++		deleteTarget = prompt;
++		showDeleteDialog = true;
++	}
++
++	function handleConfirmDelete() {
++		if (deleteTarget) {
++			const promptId = deleteTarget.id;
++			showDeleteDialog = false;
++			deleteTarget = null;
++
++			savedPromptsStore.deletePrompt(promptId);
++		}
++	}
++
++	function saveKeydown(e: KeyboardEvent, action: () => void) {
++		if (e.key === 'Enter') {
++			e.preventDefault();
++			e.stopImmediatePropagation();
++			action();
++		}
++	}
++</script>
++
++<div class="flex flex-wrap items-center gap-1 {className}">
++	<DropdownMenu.Root bind:open={dropdownOpen}>
++		<DropdownMenu.Trigger>
++			<Button size="sm" variant="ghost" class="h-7 gap-1.5 px-2 text-xs text-muted-foreground">
++				<BookMarked class="h-3.5 w-3.5" />
++				Saved prompts
++			</Button>
++		</DropdownMenu.Trigger>
++
++		<DropdownMenu.Content align="start" class="w-72">
++			{#if sortedPrompts.length > 0}
++				<div class="max-h-56 overflow-y-auto">
++					{#each sortedPrompts as prompt (prompt.id)}
++						<div class="flex items-center gap-1">
++							<DropdownMenu.Item
++								class="min-w-0 flex-1 cursor-pointer"
++								onclick={() => handleApply(prompt)}
++							>
++								<span class="block truncate">{prompt.name}</span>
++							</DropdownMenu.Item>
++
++							<Button
++								class="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
++								variant="ghost"
++								size="sm"
++								onclick={() => handleRenameClick(prompt)}
++							>
++								<span class="sr-only">Rename "{prompt.name}"</span>
++								<Pencil class="h-3.5 w-3.5" />
++							</Button>
++
++							<Button
++								class="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"
++								variant="ghost"
++								size="sm"
++								onclick={() => handleDeleteClick(prompt)}
++							>
++								<span class="sr-only">Delete "{prompt.name}"</span>
++								<Trash2 class="h-3.5 w-3.5" />
++							</Button>
++						</div>
++					{/each}
++				</div>
++
++				<DropdownMenu.Separator />
++			{:else}
++				<p class="px-2 py-1.5 text-xs text-muted-foreground">
++					No saved prompts yet — save this one below.
++				</p>
++			{/if}
++
++			<DropdownMenu.Item class="cursor-pointer" onclick={handleSaveClick}>
++				<span class="flex items-center gap-2">
++					<BookmarkPlus class="h-3.5 w-3.5" />
++					Save current as preset…
++				</span>
++			</DropdownMenu.Item>
++		</DropdownMenu.Content>
++	</DropdownMenu.Root>
++</div>
++
++<DialogConfirmation
++	bind:open={showSaveDialog}
++	title="Save as Prompt"
++	description="Store the current system message text under a title for reuse."
++	confirmText="Save"
++	cancelText="Cancel"
++	icon={BookmarkPlus}
++	onConfirm={handleConfirmSave}
++	onCancel={() => {
++		showSaveDialog = false;
++	}}
++	onKeydown={(e) => saveKeydown(e, handleConfirmSave)}
++>
++	<Input
++		class="text-foreground"
++		placeholder="Prompt title"
++		type="text"
++		bind:value={newPromptName}
++	/>
++</DialogConfirmation>
++
++<DialogConfirmation
++	bind:open={showOverwriteDialog}
++	title="Overwrite Prompt"
++	description={overwriteTarget
++		? `A prompt titled "${overwriteTarget.name}" already exists. Replace its content with the current text?`
++		: ''}
++	confirmText="Overwrite"
++	cancelText="Cancel"
++	variant="destructive"
++	icon={Check}
++	onConfirm={handleConfirmOverwrite}
++	onCancel={() => {
++		showOverwriteDialog = false;
++		overwriteTarget = null;
++	}}
++/>
++
++<DialogConfirmation
++	bind:open={showRenameDialog}
++	title="Rename Prompt"
++	description=""
++	confirmText="Save"
++	cancelText="Cancel"
++	icon={Pencil}
++	onConfirm={handleConfirmRename}
++	onCancel={() => {
++		showRenameDialog = false;
++		renameTarget = null;
++	}}
++	onKeydown={(e) => saveKeydown(e, handleConfirmRename)}
++>
++	<Input
++		class="text-foreground"
++		placeholder="Enter a new name"
++		type="text"
++		bind:value={renamedName}
++	/>
++</DialogConfirmation>
++
++<DialogConfirmation
++	bind:open={showDeleteDialog}
++	title="Delete Prompt"
++	description={deleteTarget
++		? `Delete saved prompt "${deleteTarget.name}"? Conversations already using it keep their system message.`
++		: ''}
++	confirmText="Delete"
++	cancelText="Cancel"
++	variant="destructive"
++	icon={Trash2}
++	onConfirm={handleConfirmDelete}
++	onCancel={() => {
++		showDeleteDialog = false;
++		deleteTarget = null;
++	}}
++/>
 diff --git a/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte b/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte
-index 290a277a5..aef296b05 100644
+index 290a277a5..0d6c820a7 100644
 --- a/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte
 +++ b/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreen.svelte
-@@ -427,7 +427,7 @@
+@@ -223,12 +223,15 @@
+ 		}
+ 	}
+ 
+-	async function handleSystemPromptAdd(draft: { message: string; files: ChatUploadedFile[] }) {
++	async function handleSystemPromptAdd(
++		draft: { message: string; files: ChatUploadedFile[] },
++		presetContent?: string
++	) {
+ 		if (draft.message || draft.files.length > 0) {
+ 			chatStore.savePendingDraft(draft.message, draft.files);
+ 		}
+ 
+-		await chatStore.addSystemPrompt();
++		await chatStore.addSystemPrompt(presetContent);
+ 	}
+ 
+ 	function handleScroll() {
+@@ -427,7 +430,7 @@
  	>
  		<div class="w-full max-w-[48rem] px-4">
  			<div class="mb-10 text-center" in:fade={{ duration: 300 }}>
@@ -43,6 +591,36 @@ index 290a277a5..aef296b05 100644
  
  				<p class="text-muted-foreground md:text-lg">
  					{serverStore.props?.modalities?.audio
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreenForm.svelte b/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreenForm.svelte
+index 086044e8c..95445a95f 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreenForm.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatScreen/ChatScreenForm.svelte
+@@ -12,7 +12,10 @@
+ 		onFileUpload?: (files: File[]) => void;
+ 		onSend?: (message: string, files?: ChatUploadedFile[]) => Promise<boolean>;
+ 		onStop?: () => void;
+-		onSystemPromptAdd?: (draft: { message: string; files: ChatUploadedFile[] }) => void;
++		onSystemPromptAdd?: (
++			draft: { message: string; files: ChatUploadedFile[] },
++			presetContent?: string
++		) => void;
+ 		showHelperText?: boolean;
+ 		uploadedFiles?: ChatUploadedFile[];
+ 	}
+@@ -44,8 +47,11 @@
+ 		}
+ 	});
+ 
+-	function handleSystemPromptClick() {
+-		onSystemPromptAdd?.({ message, files: uploadedFiles });
++	function handleSystemPromptClick(
++		_draft: { message: string; files: ChatUploadedFile[] },
++		presetContent?: string
++	) {
++		onSystemPromptAdd?.({ message, files: uploadedFiles }, presetContent);
+ 	}
+ 
+ 	let hasLoadingAttachments = $derived(uploadedFiles.some((f) => f.isLoading));
 diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
 index 751406b3e..0c6027321 100644
 --- a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
@@ -788,18 +1366,19 @@ index 2a2b629fd..0bc0b0fe3 100644
  export const MCP_DEFAULT_ENABLED_LOCALSTORAGE_KEY = 'LlamaCppWebui.mcpDefaultEnabled';
 +export const COLLAPSED_FOLDERS_LOCALSTORAGE_KEY = 'LlamaCppWebui.collapsedFolders';
 diff --git a/tools/server/webui/src/lib/services/database.service.ts b/tools/server/webui/src/lib/services/database.service.ts
-index 8f7b81fe9..c7befa7c3 100644
+index 8f7b81fe9..322bbbdea 100644
 --- a/tools/server/webui/src/lib/services/database.service.ts
 +++ b/tools/server/webui/src/lib/services/database.service.ts
-@@ -5,6 +5,7 @@ import type { McpServerOverride } from '$lib/types/database';
+@@ -5,6 +5,8 @@ import type { McpServerOverride } from '$lib/types/database';
  class LlamacppDatabase extends Dexie {
  	conversations!: EntityTable<DatabaseConversation, string>;
  	messages!: EntityTable<DatabaseMessage, string>;
 +	folders!: EntityTable<DatabaseFolder, string>;
++	savedPrompts!: EntityTable<DatabaseSavedPrompt, string>;
  
  	constructor() {
  		super('LlamacppWebui');
-@@ -13,6 +14,11 @@ class LlamacppDatabase extends Dexie {
+@@ -13,6 +15,15 @@ class LlamacppDatabase extends Dexie {
  			conversations: 'id, lastModified, currNode, name',
  			messages: 'id, convId, type, role, timestamp, parent, children'
  		});
@@ -808,10 +1387,14 @@ index 8f7b81fe9..c7befa7c3 100644
 +			conversations: 'id, lastModified, currNode, name, folderId',
 +			folders: 'id, name'
 +		});
++
++		this.version(3).stores({
++			savedPrompts: 'id, name'
++		});
  	}
  }
  
-@@ -34,18 +40,139 @@ export class DatabaseService {
+@@ -34,18 +45,204 @@ export class DatabaseService {
  	 * @param name - Name of the conversation
  	 * @returns The created conversation
  	 */
@@ -950,10 +1533,75 @@ index 8f7b81fe9..c7befa7c3 100644
 +		});
 +	}
 +
++	/**
++	 *
++	 *
++	 * Saved system prompts
++	 *
++	 *
++	 */
++
++	/**
++	 * Creates a new saved system prompt.
++	 *
++	 * @param name - Title of the prompt
++	 * @param content - Full system prompt text
++	 * @returns The created prompt
++	 */
++	static async createSavedPrompt(name: string, content: string): Promise<DatabaseSavedPrompt> {
++		const prompt: DatabaseSavedPrompt = {
++			id: uuid(),
++			name,
++			content,
++			createdAt: Date.now()
++		};
++
++		await db.savedPrompts.add(prompt);
++		return prompt;
++	}
++
++	/**
++	 * Gets all saved prompts.
++	 *
++	 * @returns Array of saved prompts
++	 */
++	static async getAllSavedPrompts(): Promise<DatabaseSavedPrompt[]> {
++		return await db.savedPrompts.toArray();
++	}
++
++	/**
++	 * Renames a saved prompt.
++	 *
++	 * @param id - Prompt ID
++	 * @param name - New title
++	 */
++	static async renameSavedPrompt(id: string, name: string): Promise<void> {
++		await db.savedPrompts.update(id, { name });
++	}
++
++	/**
++	 * Replaces the content of a saved prompt.
++	 *
++	 * @param id - Prompt ID
++	 * @param content - New system prompt text
++	 */
++	static async setSavedPromptContent(id: string, content: string): Promise<void> {
++		await db.savedPrompts.update(id, { content });
++	}
++
++	/**
++	 * Deletes a saved prompt. Existing conversations keep their system messages.
++	 *
++	 * @param id - Prompt ID
++	 */
++	static async deleteSavedPrompt(id: string): Promise<void> {
++		await db.savedPrompts.delete(id);
++	}
++
  	/**
  	 *
  	 *
-@@ -471,6 +598,7 @@ export class DatabaseService {
+@@ -471,6 +668,7 @@ export class DatabaseService {
  				lastModified: Date.now(),
  				currNode: lastClonedMessage.id,
  				forkedFromConversationId: sourceConvId,
@@ -962,10 +1610,61 @@ index 8f7b81fe9..c7befa7c3 100644
  					? sourceConv.mcpServerOverrides.map((o: McpServerOverride) => ({
  							serverId: o.serverId,
 diff --git a/tools/server/webui/src/lib/stores/chat.svelte.ts b/tools/server/webui/src/lib/stores/chat.svelte.ts
-index 540d4fdb5..b274afd80 100644
+index 540d4fdb5..477f5b8b4 100644
 --- a/tools/server/webui/src/lib/stores/chat.svelte.ts
 +++ b/tools/server/webui/src/lib/stores/chat.svelte.ts
-@@ -478,12 +478,20 @@ class ChatStore {
+@@ -350,7 +350,15 @@ class ChatStore {
+ 		return message;
+ 	}
+ 
+-	async addSystemPrompt(): Promise<void> {
++	/**
++	 * Adds (or focuses) the conversation's system message.
++	 *
++	 * @param content - Optional preset content. When given and the system message is
++	 * still an empty placeholder, its content is filled in before the editor opens.
++	 * An existing system message with real content is never overwritten — the
++	 * editor opens instead and the "Replace with" toolbar handles swaps.
++	 */
++	async addSystemPrompt(content?: string): Promise<void> {
+ 		let activeConv = conversationsStore.activeConversation;
+ 		if (!activeConv) {
+ 			await conversationsStore.createConversation();
+@@ -367,16 +375,30 @@ class ChatStore {
+ 				(m) => m.role === MessageRole.SYSTEM && m.parent === rootId
+ 			);
+ 			if (existingSystemMessage) {
+-				this.pendingEditMessageId = existingSystemMessage.id;
+-				if (!conversationsStore.activeMessages.some((m) => m.id === existingSystemMessage.id))
++				const isEmptyPlaceholder =
++					!existingSystemMessage.content ||
++					existingSystemMessage.content === SYSTEM_MESSAGE_PLACEHOLDER;
++
++				if (content && isEmptyPlaceholder) {
++					await DatabaseService.updateMessage(existingSystemMessage.id, { content });
++
++					existingSystemMessage.content = content;
++					if (!conversationsStore.activeMessages.some((m) => m.id === existingSystemMessage.id))
++						conversationsStore.activeMessages.unshift(existingSystemMessage);
++				} else if (
++					!conversationsStore.activeMessages.some((m) => m.id === existingSystemMessage.id)
++				) {
+ 					conversationsStore.activeMessages.unshift(existingSystemMessage);
++				}
++
++				this.pendingEditMessageId = existingSystemMessage.id;
+ 				return;
+ 			}
+ 			const am = conversationsStore.activeMessages;
+ 			const firstActiveMessage = am.find((m) => m.parent === rootId);
+ 			const systemMessage = await DatabaseService.createSystemMessage(
+ 				activeConv.id,
+-				SYSTEM_MESSAGE_PLACEHOLDER,
++				content ?? SYSTEM_MESSAGE_PLACEHOLDER,
+ 				rootId
+ 			);
+ 			if (firstActiveMessage) {
+@@ -478,12 +500,20 @@ class ChatStore {
  		}
  		const currentConv = conversationsStore.activeConversation;
  		if (!currentConv) return;
@@ -987,7 +1686,7 @@ index 540d4fdb5..b274afd80 100644
  				const rootId = await DatabaseService.createRootMessage(currentConv.id);
  				const currentConfig = config();
  				const systemPrompt = currentConfig.systemMessage?.toString().trim();
-@@ -504,7 +512,7 @@ class ChatStore {
+@@ -504,7 +534,7 @@ class ChatStore {
  				parentIdForUserMessage ?? '-1',
  				allExtras
  			);
@@ -1190,11 +1889,132 @@ index 2d1d4e9c3..15be40c18 100644
 -
 -	return result;
 -}
+diff --git a/tools/server/webui/src/lib/stores/saved-prompts.svelte.ts b/tools/server/webui/src/lib/stores/saved-prompts.svelte.ts
+new file mode 100644
+index 000000000..63066d62e
+--- /dev/null
++++ b/tools/server/webui/src/lib/stores/saved-prompts.svelte.ts
+@@ -0,0 +1,115 @@
++/**
++ * savedPromptsStore - Reactive State Store for the saved system prompt library
++ *
++ * Prompts are user assets, not conversation data: deleting conversations or
++ * folders never touches them.
++ *
++ * **Architecture & Relationships:**
++ * - **DatabaseService**: Stateless IndexedDB layer (`savedPrompts` table)
++ * - **savedPromptsStore** (this): Reactive state + business logic
++ *
++ * UI entry points:
++ * - "+" menu (ChatFormActions): titles listed, selection injects a system message
++ * - System message edit toolbar (SavedPromptToolbar): save / apply / rename / delete
++ */
++
++import { browser } from '$app/environment';
++import { DatabaseService } from '$lib/services/database.service';
++import { sortSavedPromptsByName } from '$lib/utils/saved-prompts';
++
++class SavedPromptsStore {
++	prompts = $state<DatabaseSavedPrompt[]>([]);
++	isInitialized = $state(false);
++
++	async init(): Promise<void> {
++		if (!browser) return;
++		if (this.isInitialized) return;
++
++		try {
++			await this.loadPrompts();
++			this.isInitialized = true;
++		} catch (error) {
++			console.error('Failed to initialize saved prompts:', error);
++		}
++	}
++
++	/**
++	 * Reloads the library from IndexedDB.
++	 */
++	async loadPrompts(): Promise<void> {
++		this.prompts = await DatabaseService.getAllSavedPrompts();
++	}
++
++	/**
++	 * All prompts, sorted case-insensitively by title (menu display order).
++	 */
++	get sorted(): DatabaseSavedPrompt[] {
++		return sortSavedPromptsByName(this.prompts);
++	}
++
++	/**
++	 *
++	 *
++	 * Saved prompt CRUD
++	 *
++	 *
++	 */
++
++	/**
++	 * Creates a saved prompt.
++	 *
++	 * @param name - Title shown in menus
++	 * @param content - Full system prompt text
++	 * @returns The created prompt
++	 */
++	async createPrompt(name: string, content: string): Promise<DatabaseSavedPrompt> {
++		const prompt = await DatabaseService.createSavedPrompt(name, content);
++
++		this.prompts = [...this.prompts, prompt];
++
++		return prompt;
++	}
++
++	/**
++	 * Renames a saved prompt.
++	 *
++	 * @param promptId - Prompt ID
++	 * @param name - New title
++	 */
++	async renamePrompt(promptId: string, name: string): Promise<void> {
++		await DatabaseService.renameSavedPrompt(promptId, name);
++
++		this.prompts = this.prompts.map((p) => (p.id === promptId ? { ...p, name } : p));
++	}
++
++	/**
++	 * Replaces the content of a saved prompt.
++	 *
++	 * @param promptId - Prompt ID
++	 * @param content - New system prompt text
++	 */
++	async setPromptContent(promptId: string, content: string): Promise<void> {
++		await DatabaseService.setSavedPromptContent(promptId, content);
++
++		this.prompts = this.prompts.map((p) => (p.id === promptId ? { ...p, content } : p));
++	}
++
++	/**
++	 * Deletes a saved prompt. Conversations already using it are untouched.
++	 *
++	 * @param promptId - Prompt ID
++	 */
++	async deletePrompt(promptId: string): Promise<void> {
++		await DatabaseService.deleteSavedPrompt(promptId);
++
++		this.prompts = this.prompts.filter((p) => p.id !== promptId);
++	}
++}
++
++export const savedPromptsStore = new SavedPromptsStore();
++
++if (browser) {
++	savedPromptsStore.init();
++}
++
++export const savedPrompts = () => savedPromptsStore.prompts;
 diff --git a/tools/server/webui/src/lib/types/database.d.ts b/tools/server/webui/src/lib/types/database.d.ts
-index 2f96ef3f7..3041e8ecb 100644
+index 2f96ef3f7..ca487e0c8 100644
 --- a/tools/server/webui/src/lib/types/database.d.ts
 +++ b/tools/server/webui/src/lib/types/database.d.ts
-@@ -13,6 +13,14 @@ export interface DatabaseConversation {
+@@ -13,6 +13,21 @@ export interface DatabaseConversation {
  	name: string;
  	mcpServerOverrides?: McpServerOverride[];
  	forkedFromConversationId?: string;
@@ -1206,18 +2026,26 @@ index 2f96ef3f7..3041e8ecb 100644
 +	id: string;
 +	name: string;
 +	createdAt: number;
++}
++
++export interface DatabaseSavedPrompt {
++	id: string;
++	name: string;
++	content: string;
++	createdAt: number;
  }
  
  export interface DatabaseMessageExtraAudioFile {
 diff --git a/tools/server/webui/src/lib/types/index.ts b/tools/server/webui/src/lib/types/index.ts
-index 93a39f03d..cd2ba785f 100644
+index 93a39f03d..5405eab9e 100644
 --- a/tools/server/webui/src/lib/types/index.ts
 +++ b/tools/server/webui/src/lib/types/index.ts
-@@ -64,6 +64,7 @@ export type {
+@@ -64,6 +64,8 @@ export type {
  	DatabaseMessageExtraTextFile,
  	DatabaseMessageExtra,
  	DatabaseMessage,
 +	DatabaseFolder,
++	DatabaseSavedPrompt,
  	ExportedConversation,
  	ExportedConversations
  } from './database';
@@ -1329,6 +2157,38 @@ index 000000000..41f3fd82c
 +	sections.push({ folder: null, tree: buildConversationTree(uncategorized) });
 +
 +	return sections;
++}
+diff --git a/tools/server/webui/src/lib/utils/saved-prompts.ts b/tools/server/webui/src/lib/utils/saved-prompts.ts
+new file mode 100644
+index 000000000..1e59be93a
+--- /dev/null
++++ b/tools/server/webui/src/lib/utils/saved-prompts.ts
+@@ -0,0 +1,26 @@
++/**
++ * Pure helpers for the saved system prompt library, kept free of store
++ * imports so they can be unit tested.
++ */
++
++/**
++ * Sorts prompts case-insensitively by name (does not mutate the input).
++ */
++export function sortSavedPromptsByName(prompts: DatabaseSavedPrompt[]): DatabaseSavedPrompt[] {
++	return [...prompts].sort((a, b) =>
++		a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
++	);
++}
++
++/**
++ * Finds a prompt whose name matches case-insensitively (trimmed).
++ * Used to detect duplicate titles when saving.
++ */
++export function findSavedPromptByName(
++	prompts: DatabaseSavedPrompt[],
++	name: string
++): DatabaseSavedPrompt | null {
++	const wanted = name.trim().toLowerCase();
++
++	return prompts.find((p) => p.name.trim().toLowerCase() === wanted) ?? null;
 +}
 diff --git a/tools/server/webui/src/routes/+page.svelte b/tools/server/webui/src/routes/+page.svelte
 index e67a85abd..d62ce17a6 100644
@@ -1480,5 +2340,53 @@ index 000000000..4eb13f1c0
 +		const sections = buildFolderSections(matched, [alpha]);
 +
 +		expect(sections[0].tree.map((t) => t.conversation.id)).toEqual(['a']);
++	});
++});
+diff --git a/tools/server/webui/tests/unit/saved-prompts.test.ts b/tools/server/webui/tests/unit/saved-prompts.test.ts
+new file mode 100644
+index 000000000..186396941
+--- /dev/null
++++ b/tools/server/webui/tests/unit/saved-prompts.test.ts
+@@ -0,0 +1,42 @@
++import { describe, expect, it } from 'vitest';
++import { sortSavedPromptsByName, findSavedPromptByName } from '$lib/utils/saved-prompts';
++
++const prompt = (name: string, extra: Partial<DatabaseSavedPrompt> = {}): DatabaseSavedPrompt => ({
++	id: name,
++	name,
++	content: `content of ${name}`,
++	createdAt: 0,
++	...extra
++});
++
++describe('sortSavedPromptsByName', () => {
++	it('sorts case-insensitively by title', () => {
++		const sorted = sortSavedPromptsByName([prompt('beta'), prompt('Alpha'), prompt('gamma')]);
++
++		expect(sorted.map((p) => p.name)).toEqual(['Alpha', 'beta', 'gamma']);
++	});
++
++	it('does not mutate the input array', () => {
++		const list = [prompt('b'), prompt('a')];
++
++		sortSavedPromptsByName(list);
++
++		expect(list.map((p) => p.name)).toEqual(['b', 'a']);
++	});
++});
++
++describe('findSavedPromptByName', () => {
++	const list = [prompt('Code Review'), prompt('  Padded  ')];
++
++	it('matches case-insensitively', () => {
++		expect(findSavedPromptByName(list, 'code review')?.id).toBe('Code Review');
++	});
++
++	it('ignores surrounding whitespace on both sides', () => {
++		expect(findSavedPromptByName(list, 'padded')?.id).toBe('  Padded  ');
++	});
++
++	it('returns null when nothing matches', () => {
++		expect(findSavedPromptByName(list, 'missing')).toBeNull();
 +	});
 +});

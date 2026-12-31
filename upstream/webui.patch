@@ -621,11 +621,120 @@ index 086044e8c..95445a95f 100644
  	}
  
  	let hasLoadingAttachments = $derived(uploadedFiles.some((f) => f.isLoading));
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSettings/ChatSettingsImportExportTab.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSettings/ChatSettingsImportExportTab.svelte
+index 537c839f5..1801a12e6 100644
+--- a/tools/server/webui/src/lib/components/app/chat/ChatSettings/ChatSettingsImportExportTab.svelte
++++ b/tools/server/webui/src/lib/components/app/chat/ChatSettings/ChatSettingsImportExportTab.svelte
+@@ -1,7 +1,7 @@
+ <script lang="ts">
+-	import { Download, Upload, Trash2 } from '@lucide/svelte';
++	import { Download, Upload } from '@lucide/svelte';
+ 	import { Button } from '$lib/components/ui/button';
+-	import { DialogConversationSelection, DialogConfirmation } from '$lib/components/app';
++	import { DialogConversationSelection } from '$lib/components/app';
+ 	import { createMessageCountMap } from '$lib/utils';
+ 	import { ISO_DATE_TIME_SEPARATOR } from '$lib/constants';
+ 	import { conversationsStore, conversations } from '$lib/stores/conversations.svelte';
+@@ -20,9 +20,6 @@
+ 		[]
+ 	);
+ 
+-	// Delete functionality state
+-	let showDeleteDialog = $state(false);
+-
+ 	async function handleExportClick() {
+ 		try {
+ 			const allConversations = conversations();
+@@ -142,36 +139,6 @@
+ 			alert('Failed to import conversations. Please check the file format.');
+ 		}
+ 	}
+-
+-	async function handleDeleteAllClick() {
+-		try {
+-			const allConversations = conversations();
+-
+-			if (allConversations.length === 0) {
+-				toast.info('No conversations to delete');
+-				return;
+-			}
+-
+-			showDeleteDialog = true;
+-		} catch (err) {
+-			console.error('Failed to load conversations for deletion:', err);
+-			toast.error('Failed to load conversations');
+-		}
+-	}
+-
+-	async function handleDeleteAllConfirm() {
+-		try {
+-			await conversationsStore.deleteAll();
+-
+-			showDeleteDialog = false;
+-		} catch (err) {
+-			console.error('Failed to delete conversations:', err);
+-		}
+-	}
+-
+-	function handleDeleteAllCancel() {
+-		showDeleteDialog = false;
+-	}
+ </script>
+ 
+ <div class="space-y-6">
+@@ -258,22 +225,19 @@
+ 		</div>
+ 
+ 		<div class="grid border-t border-border/30 pt-4">
+-			<h4 class="mb-2 text-sm font-medium text-destructive">Delete All Conversations</h4>
++			<h4 class="mb-2 text-sm font-medium">Delete All Conversations</h4>
+ 
+ 			<p class="mb-4 text-sm text-muted-foreground">
+-				Permanently delete all conversations and their messages. This action cannot be undone.
+-				Consider exporting your conversations first if you want to keep a backup.
++				This build stores conversations on the server and shares them across every device, and the
++				server has no authentication. That means one click here could wipe everyone's history at
++				once, so the ability to delete all conversations has been removed.
+ 			</p>
+ 
+-			<Button
+-				class="text-destructive-foreground w-full justify-start justify-self-start bg-destructive hover:bg-destructive/80 md:w-auto"
+-				onclick={handleDeleteAllClick}
+-				variant="destructive"
+-			>
+-				<Trash2 class="mr-2 h-4 w-4" />
+-
+-				Delete all conversations
+-			</Button>
++			<p class="text-sm text-muted-foreground">
++				To remove a conversation, delete it individually from the sidebar. To reset all history,
++				stop the server, back up the data directory (<code>conversation_data</code>) first, then
++				remove or rename it and start the server again.
++			</p>
+ 		</div>
+ 	</div>
+ </div>
+@@ -295,15 +259,3 @@
+ 	onCancel={() => (showImportDialog = false)}
+ 	onConfirm={handleImportConfirm}
+ />
+-
+-<DialogConfirmation
+-	bind:open={showDeleteDialog}
+-	title="Delete all conversations"
+-	description="Are you sure you want to delete all conversations? This action cannot be undone and will permanently remove all your conversations and messages."
+-	confirmText="Delete All"
+-	cancelText="Cancel"
+-	variant="destructive"
+-	icon={Trash2}
+-	onConfirm={handleDeleteAllConfirm}
+-	onCancel={handleDeleteAllCancel}
+-/>
 diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
-index 751406b3e..0c6027321 100644
+index 751406b3e..536b40247 100644
 --- a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
 +++ b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
-@@ -1,21 +1,21 @@
+@@ -1,21 +1,22 @@
  <script lang="ts">
  	import { goto } from '$app/navigation';
 +	import { browser } from '$app/environment';
@@ -650,10 +759,11 @@ index 751406b3e..0c6027321 100644
  	import { getPreviewText } from '$lib/utils';
  	import ChatSidebarActions from './ChatSidebarActions.svelte';
 +	import ChatSidebarFolderItem from './ChatSidebarFolderItem.svelte';
++	import ChatSidebarLocalHistoryBanner from './ChatSidebarLocalHistoryBanner.svelte';
  
  	const sidebar = Sidebar.useSidebar();
  
-@@ -31,6 +31,45 @@
+@@ -31,6 +32,45 @@
  		selectedConversation ? getPreviewText(selectedConversation.name) : ''
  	);
  
@@ -699,7 +809,7 @@ index 751406b3e..0c6027321 100644
  	let filteredConversations = $derived.by(() => {
  		if (searchQuery.trim().length > 0) {
  			return conversations().filter((conversation: { name: string }) =>
-@@ -43,6 +82,10 @@
+@@ -43,6 +83,10 @@
  
  	let conversationTree = $derived(buildConversationTree(filteredConversations));
  
@@ -710,7 +820,7 @@ index 751406b3e..0c6027321 100644
  	let selectedConversationHasDescendants = $derived.by(() => {
  		if (!selectedConversation) return false;
  
-@@ -78,6 +121,28 @@
+@@ -78,6 +122,28 @@
  		}
  	}
  
@@ -739,7 +849,7 @@ index 751406b3e..0c6027321 100644
  	function handleConfirmDelete() {
  		if (selectedConversation) {
  			const convId = selectedConversation.id;
-@@ -101,6 +166,65 @@
+@@ -101,6 +167,65 @@
  		selectedConversation = null;
  	}
  
@@ -805,7 +915,7 @@ index 751406b3e..0c6027321 100644
  	export function handleMobileSidebarItemClick() {
  		if (sidebar.isMobile) {
  			sidebar.toggle();
-@@ -141,10 +265,15 @@
+@@ -141,12 +266,19 @@
  <ScrollArea class="h-[100vh]">
  	<Sidebar.Header class=" top-0 z-10 gap-4 bg-sidebar/50 p-4 pb-2 backdrop-blur-lg md:sticky">
  		<a href="#/" onclick={handleMobileSidebarItemClick}>
@@ -822,8 +932,12 @@ index 751406b3e..0c6027321 100644
 +		/>
  	</Sidebar.Header>
  
++	<ChatSidebarLocalHistoryBanner />
++
  	<Sidebar.Group class="mt-2 space-y-2 p-0 px-4">
-@@ -156,28 +285,96 @@
+ 		{#if (filteredConversations.length > 0 && isSearchModeActive) || !isSearchModeActive}
+ 			<Sidebar.GroupLabel>
+@@ -156,28 +288,96 @@
  
  		<Sidebar.GroupContent>
  			<Sidebar.Menu>
@@ -942,7 +1056,7 @@ index 751406b3e..0c6027321 100644
  					<div class="px-2 py-4 text-center">
  						<p class="mb-4 p-4 text-sm text-muted-foreground">
  							{searchQuery.length > 0
-@@ -245,3 +442,117 @@
+@@ -245,3 +445,117 @@
  		bind:value={editedName}
  	/>
  </DialogConfirmation>
@@ -1342,6 +1456,100 @@ index 000000000..3b48ce35e
 +		}
 +	}
 +</style>
+diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarLocalHistoryBanner.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarLocalHistoryBanner.svelte
+new file mode 100644
+index 000000000..c95609fe5
+--- /dev/null
++++ b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebarLocalHistoryBanner.svelte
+@@ -0,0 +1,88 @@
++<script lang="ts">
++	import { onMount } from 'svelte';
++	import { DatabaseBackup } from '@lucide/svelte';
++	import { toast } from 'svelte-sonner';
++	import { Button } from '$lib/components/ui/button';
++	import { DatabaseService, isServerPersistence } from '$lib/services/database.service';
++	import { conversationsStore } from '$lib/stores/conversations.svelte';
++	import {
++		collectBrowserConversations,
++		countBrowserConversations,
++		localHistoryImportHandled,
++		markLocalHistoryImportHandled
++	} from '$lib/utils/local-history';
++
++	let localCount = $state(0);
++	let importing = $state(false);
++	let dismissed = $state(false);
++
++	const visible = $derived(localCount > 0 && !dismissed);
++
++	onMount(async () => {
++		if (localHistoryImportHandled()) return;
++		if (!(await isServerPersistence())) return;
++
++		// Offer the import only while the server-side history is empty: the
++		// upgrade cliff is "my old chats look gone". After that, mixing in
++		// browser data is a manual JSON import job instead.
++		const remote = await DatabaseService.getAllConversations();
++		if (remote.length > 0) {
++			markLocalHistoryImportHandled();
++			return;
++		}
++
++		localCount = await countBrowserConversations();
++	});
++
++	async function handleImport() {
++		importing = true;
++
++		try {
++			const data = await collectBrowserConversations();
++			const result = await conversationsStore.importConversationsData(data);
++			markLocalHistoryImportHandled();
++			dismissed = true;
++			toast.success(`Imported ${result.imported} conversation(s) from this browser`);
++		} catch (err: unknown) {
++			const message = err instanceof Error ? err.message : 'Unknown error';
++			console.error('Failed to import browser history:', err);
++			toast.error('Import failed', { description: message });
++		} finally {
++			importing = false;
++		}
++	}
++
++	function handleDismiss() {
++		markLocalHistoryImportHandled();
++		dismissed = true;
++	}
++</script>
++
++{#if visible}
++	<div
++		class="mx-4 mb-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm"
++		role="status"
++		data-testid="local-history-banner"
++	>
++		<div class="flex items-start gap-2">
++			<DatabaseBackup class="mt-0.5 h-4 w-4 shrink-0 text-primary" />
++
++			<div class="min-w-0 flex-1">
++				<p class="text-foreground">
++					{localCount} conversation{localCount === 1 ? '' : 's'} found in this browser. Import
++					them to the server to have them on every device?
++				</p>
++
++				<div class="mt-2 flex gap-2">
++					<Button size="sm" onclick={handleImport} disabled={importing}>
++						{importing ? 'Importing…' : 'Import'}
++					</Button>
++
++					<Button size="sm" variant="ghost" onclick={handleDismiss} disabled={importing}>
++						Dismiss
++					</Button>
++				</div>
++			</div>
++		</div>
++	</div>
++{/if}
 diff --git a/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte b/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte
 index 505325d65..a39a985d0 100644
 --- a/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte
@@ -1357,31 +1565,690 @@ index 505325d65..a39a985d0 100644
  
  <div class="flex h-full items-center justify-center {className}">
 diff --git a/tools/server/webui/src/lib/constants/localstorage-keys.ts b/tools/server/webui/src/lib/constants/localstorage-keys.ts
-index 2a2b629fd..0bc0b0fe3 100644
+index 2a2b629fd..695d69d4d 100644
 --- a/tools/server/webui/src/lib/constants/localstorage-keys.ts
 +++ b/tools/server/webui/src/lib/constants/localstorage-keys.ts
-@@ -2,3 +2,4 @@ export const CONFIG_LOCALSTORAGE_KEY = 'LlamaCppWebui.config';
+@@ -2,3 +2,5 @@ export const CONFIG_LOCALSTORAGE_KEY = 'LlamaCppWebui.config';
  export const USER_OVERRIDES_LOCALSTORAGE_KEY = 'LlamaCppWebui.userOverrides';
  export const FAVORITE_MODELS_LOCALSTORAGE_KEY = 'LlamaCppWebui.favoriteModels';
  export const MCP_DEFAULT_ENABLED_LOCALSTORAGE_KEY = 'LlamaCppWebui.mcpDefaultEnabled';
 +export const COLLAPSED_FOLDERS_LOCALSTORAGE_KEY = 'LlamaCppWebui.collapsedFolders';
++export const LOCAL_HISTORY_IMPORT_LOCALSTORAGE_KEY = 'LlamaCppWebui.localHistoryImport';
 diff --git a/tools/server/webui/src/lib/services/database.service.ts b/tools/server/webui/src/lib/services/database.service.ts
-index 8f7b81fe9..322bbbdea 100644
+index 8f7b81fe9..f76745150 100644
 --- a/tools/server/webui/src/lib/services/database.service.ts
 +++ b/tools/server/webui/src/lib/services/database.service.ts
-@@ -5,6 +5,8 @@ import type { McpServerOverride } from '$lib/types/database';
- class LlamacppDatabase extends Dexie {
- 	conversations!: EntityTable<DatabaseConversation, string>;
- 	messages!: EntityTable<DatabaseMessage, string>;
+@@ -1,491 +1,118 @@
+-import Dexie, { type EntityTable } from 'dexie';
+-import { findDescendantMessages, uuid, filterByLeafNodeId } from '$lib/utils';
+-import type { McpServerOverride } from '$lib/types/database';
+-
+-class LlamacppDatabase extends Dexie {
+-	conversations!: EntityTable<DatabaseConversation, string>;
+-	messages!: EntityTable<DatabaseMessage, string>;
+-
+-	constructor() {
+-		super('LlamacppWebui');
+-
+-		this.version(1).stores({
+-			conversations: 'id, lastModified, currNode, name',
+-			messages: 'id, convId, type, role, timestamp, parent, children'
+-		});
++/**
++ * DatabaseService — persistence facade (browser IndexedDB or server SQLite).
++ *
++ * This module used to be the Dexie implementation itself; the implementation
++ * now lives in ./local-persistence.service (verbatim) and ./server-persistence.service
++ * implements the same contract over the server's `/history/*` API. This file
++ * only decides which one to use, at most once per page load.
++ *
++ * **Mode selection**: `GET /props` → `serverPersistence === true` means the
++ * server stores history in SQLite and every device should share it. Anything
++ * else — flag absent, `/props` failing or slow (>1s), file:// origins — falls
++ * back to the browser's IndexedDB exactly as before.
++ *
++ * **Why every method awaits the promise**: store initialization runs at
++ * module import time (conversationsStore.init()), so the first
++ * getAllConversations() can fire before /props resolves. Routing each call
++ * through the shared promise makes the choice race-free without delaying
++ * startup: local mode pays only the /props round-trip it was waiting for
++ * anyway, and the probe runs in parallel with the rest of app startup.
++ *
++ * All call sites keep importing `{ DatabaseService }` from this module, so
++ * nothing outside the services layer changed.
++ */
++import { ServerPersistence } from './server-persistence.service';
++import type { PersistenceBackend } from './persistence-backend';
++
++const PROPS_TIMEOUT_MS = 1000;
++
++let persistencePromise: Promise<PersistenceBackend> | null = null;
++
++/**
++ * One-shot, self-contained /props probe. Deliberately a raw fetch rather
++ * than serverStore/PropsService: the services layer sits below the stores
++ * (importing them here would create a cycle) and must not depend on their
++ * initialization order.
++ */
++async function probeServerPersistence(): Promise<boolean> {
++	const controller = new AbortController();
++	const timer = setTimeout(() => controller.abort(), PROPS_TIMEOUT_MS);
++	try {
++		const res = await fetch('/props', { signal: controller.signal });
++		if (!res.ok) return false;
++		const props = await res.json();
++		return props?.serverPersistence === true;
++	} catch {
++		return false;
++	} finally {
++		clearTimeout(timer);
+ 	}
+ }
+ 
+-const db = new LlamacppDatabase();
+-import { MessageRole } from '$lib/enums';
+-
+-export class DatabaseService {
+-	/**
+-	 *
+-	 *
+-	 * Conversations
+-	 *
+-	 *
+-	 */
+-
+-	/**
+-	 * Creates a new conversation.
+-	 *
+-	 * @param name - Name of the conversation
+-	 * @returns The created conversation
+-	 */
+-	static async createConversation(name: string): Promise<DatabaseConversation> {
+-		const conversation: DatabaseConversation = {
+-			id: uuid(),
+-			name,
+-			lastModified: Date.now(),
+-			currNode: ''
+-		};
+-
+-		await db.conversations.add(conversation);
+-		return conversation;
+-	}
+-
+-	/**
+-	 *
+-	 *
+-	 * Messages
+-	 *
+-	 *
+-	 */
+-
+-	/**
+-	 * Creates a new message branch by adding a message and updating parent/child relationships.
+-	 * Also updates the conversation's currNode to point to the new message.
+-	 *
+-	 * @param message - Message to add (without id)
+-	 * @param parentId - Parent message ID to attach to
+-	 * @returns The created message
+-	 */
+-	static async createMessageBranch(
+-		message: Omit<DatabaseMessage, 'id'>,
+-		parentId: string | null
+-	): Promise<DatabaseMessage> {
+-		return await db.transaction('rw', [db.conversations, db.messages], async () => {
+-			// Handle null parent (root message case)
+-			if (parentId !== null) {
+-				const parentMessage = await db.messages.get(parentId);
+-				if (!parentMessage) {
+-					throw new Error(`Parent message ${parentId} not found`);
+-				}
+-			}
+-
+-			const newMessage: DatabaseMessage = {
+-				...message,
+-				id: uuid(),
+-				parent: parentId,
+-				toolCalls: message.toolCalls ?? '',
+-				children: []
+-			};
+-
+-			await db.messages.add(newMessage);
+-
+-			// Update parent's children array if parent exists
+-			if (parentId !== null) {
+-				const parentMessage = await db.messages.get(parentId);
+-				if (parentMessage) {
+-					await db.messages.update(parentId, {
+-						children: [...parentMessage.children, newMessage.id]
+-					});
+-				}
+-			}
+-
+-			await this.updateConversation(message.convId, {
+-				currNode: newMessage.id
+-			});
+-
+-			return newMessage;
+-		});
+-	}
+-
+-	/**
+-	 * Creates a root message for a new conversation.
+-	 * Root messages are not displayed but serve as the tree root for branching.
+-	 *
+-	 * @param convId - Conversation ID
+-	 * @returns The created root message
+-	 */
+-	static async createRootMessage(convId: string): Promise<string> {
+-		const rootMessage: DatabaseMessage = {
+-			id: uuid(),
+-			convId,
+-			type: 'root',
+-			timestamp: Date.now(),
+-			role: MessageRole.SYSTEM,
+-			content: '',
+-			parent: null,
+-			toolCalls: '',
+-			children: []
+-		};
+-
+-		await db.messages.add(rootMessage);
+-		return rootMessage.id;
+-	}
+-
+-	/**
+-	 * Creates a system prompt message for a conversation.
+-	 *
+-	 * @param convId - Conversation ID
+-	 * @param systemPrompt - The system prompt content (must be non-empty)
+-	 * @param parentId - Parent message ID (typically the root message)
+-	 * @returns The created system message
+-	 * @throws Error if systemPrompt is empty
+-	 */
+-	static async createSystemMessage(
+-		convId: string,
+-		systemPrompt: string,
+-		parentId: string
+-	): Promise<DatabaseMessage> {
+-		const trimmedPrompt = systemPrompt.trim();
+-		if (!trimmedPrompt) {
+-			throw new Error('Cannot create system message with empty content');
+-		}
+-
+-		const systemMessage: DatabaseMessage = {
+-			id: uuid(),
+-			convId,
+-			type: MessageRole.SYSTEM,
+-			timestamp: Date.now(),
+-			role: MessageRole.SYSTEM,
+-			content: trimmedPrompt,
+-			parent: parentId,
+-			children: []
+-		};
+-
+-		await db.messages.add(systemMessage);
+-
+-		const parentMessage = await db.messages.get(parentId);
+-		if (parentMessage) {
+-			await db.messages.update(parentId, {
+-				children: [...parentMessage.children, systemMessage.id]
+-			});
+-		}
+-
+-		return systemMessage;
+-	}
+-
+-	/**
+-	 * Deletes a conversation and all its messages.
+-	 *
+-	 * @param id - Conversation ID
+-	 */
+-	static async deleteConversation(
+-		id: string,
+-		options?: { deleteWithForks?: boolean }
+-	): Promise<void> {
+-		await db.transaction('rw', [db.conversations, db.messages], async () => {
+-			if (options?.deleteWithForks) {
+-				// Recursively collect all descendant IDs
+-				const idsToDelete: string[] = [];
+-				const queue = [id];
+-
+-				while (queue.length > 0) {
+-					const parentId = queue.pop()!;
+-					const children = await db.conversations
+-						.filter((c) => c.forkedFromConversationId === parentId)
+-						.toArray();
+-
+-					for (const child of children) {
+-						idsToDelete.push(child.id);
+-						queue.push(child.id);
+-					}
+-				}
+-
+-				for (const forkId of idsToDelete) {
+-					await db.conversations.delete(forkId);
+-					await db.messages.where('convId').equals(forkId).delete();
+-				}
+-			} else {
+-				// Reparent direct children to deleted conv's parent
+-				const conv = await db.conversations.get(id);
+-				const newParent = conv?.forkedFromConversationId;
+-				const directChildren = await db.conversations
+-					.filter((c) => c.forkedFromConversationId === id)
+-					.toArray();
+-
+-				for (const child of directChildren) {
+-					await db.conversations.update(child.id, {
+-						forkedFromConversationId: newParent ?? undefined
+-					});
+-				}
+-			}
+-
+-			await db.conversations.delete(id);
+-			await db.messages.where('convId').equals(id).delete();
+-		});
+-	}
+-
+-	/**
+-	 * Deletes a message and removes it from its parent's children array.
+-	 *
+-	 * @param messageId - ID of the message to delete
+-	 */
+-	static async deleteMessage(messageId: string): Promise<void> {
+-		await db.transaction('rw', db.messages, async () => {
+-			const message = await db.messages.get(messageId);
+-			if (!message) return;
+-
+-			// Remove this message from its parent's children array
+-			if (message.parent) {
+-				const parent = await db.messages.get(message.parent);
+-				if (parent) {
+-					parent.children = parent.children.filter((childId: string) => childId !== messageId);
+-					await db.messages.put(parent);
+-				}
+-			}
+-
+-			// Delete the message
+-			await db.messages.delete(messageId);
+-		});
+-	}
+-
+-	/**
+-	 * Deletes a message and all its descendant messages (cascading deletion).
+-	 * This removes the entire branch starting from the specified message.
+-	 *
+-	 * @param conversationId - ID of the conversation containing the message
+-	 * @param messageId - ID of the root message to delete (along with all descendants)
+-	 * @returns Array of all deleted message IDs
+-	 */
+-	static async deleteMessageCascading(
+-		conversationId: string,
+-		messageId: string
+-	): Promise<string[]> {
+-		return await db.transaction('rw', db.messages, async () => {
+-			// Get all messages in the conversation to find descendants
+-			const allMessages = await db.messages.where('convId').equals(conversationId).toArray();
+-
+-			// Find all descendant messages
+-			const descendants = findDescendantMessages(allMessages, messageId);
+-			const allToDelete = [messageId, ...descendants];
+-
+-			// Get the message to delete for parent cleanup
+-			const message = await db.messages.get(messageId);
+-			if (message && message.parent) {
+-				const parent = await db.messages.get(message.parent);
+-				if (parent) {
+-					parent.children = parent.children.filter((childId: string) => childId !== messageId);
+-					await db.messages.put(parent);
+-				}
+-			}
++async function resolvePersistence(): Promise<PersistenceBackend> {
++	if (await probeServerPersistence()) return ServerPersistence;
+ 
+-			// Delete all messages in the branch
+-			await db.messages.bulkDelete(allToDelete);
+-
+-			return allToDelete;
+-		});
+-	}
+-
+-	/**
+-	 * Gets all conversations, sorted by last modified time (newest first).
+-	 *
+-	 * @returns Array of conversations
+-	 */
+-	static async getAllConversations(): Promise<DatabaseConversation[]> {
+-		return await db.conversations.orderBy('lastModified').reverse().toArray();
+-	}
+-
+-	/**
+-	 * Gets a conversation by ID.
+-	 *
+-	 * @param id - Conversation ID
+-	 * @returns The conversation if found, otherwise undefined
+-	 */
+-	static async getConversation(id: string): Promise<DatabaseConversation | undefined> {
+-		return await db.conversations.get(id);
+-	}
+-
+-	/**
+-	 * Gets all messages in a conversation, sorted by timestamp (oldest first).
+-	 *
+-	 * @param convId - Conversation ID
+-	 * @returns Array of messages in the conversation
+-	 */
+-	static async getConversationMessages(convId: string): Promise<DatabaseMessage[]> {
+-		return await db.messages.where('convId').equals(convId).sortBy('timestamp');
+-	}
+-
+-	/**
+-	 * Updates a conversation.
+-	 *
+-	 * @param id - Conversation ID
+-	 * @param updates - Partial updates to apply
+-	 * @returns Promise that resolves when the conversation is updated
+-	 */
+-	static async updateConversation(
+-		id: string,
+-		updates: Partial<Omit<DatabaseConversation, 'id'>>
+-	): Promise<void> {
+-		await db.conversations.update(id, {
+-			...updates,
+-			lastModified: Date.now()
+-		});
+-	}
+-
+-	/**
+-	 *
+-	 *
+-	 * Navigation
+-	 *
+-	 *
+-	 */
+-
+-	/**
+-	 * Updates the conversation's current node (active branch).
+-	 * This determines which conversation path is currently being viewed.
+-	 *
+-	 * @param convId - Conversation ID
+-	 * @param nodeId - Message ID to set as current node
+-	 */
+-	static async updateCurrentNode(convId: string, nodeId: string): Promise<void> {
+-		await this.updateConversation(convId, {
+-			currNode: nodeId
+-		});
+-	}
+-
+-	/**
+-	 * Updates a message.
+-	 *
+-	 * @param id - Message ID
+-	 * @param updates - Partial updates to apply
+-	 * @returns Promise that resolves when the message is updated
+-	 */
+-	static async updateMessage(
+-		id: string,
+-		updates: Partial<Omit<DatabaseMessage, 'id'>>
+-	): Promise<void> {
+-		await db.messages.update(id, updates);
+-	}
+-
+-	/**
+-	 *
+-	 *
+-	 * Import
+-	 *
+-	 *
+-	 */
+-
+-	/**
+-	 * Imports multiple conversations and their messages.
+-	 * Skips conversations that already exist.
+-	 *
+-	 * @param data - Array of { conv, messages } objects
+-	 */
+-	static async importConversations(
+-		data: { conv: DatabaseConversation; messages: DatabaseMessage[] }[]
+-	): Promise<{ imported: number; skipped: number }> {
+-		let importedCount = 0;
+-		let skippedCount = 0;
+-
+-		return await db.transaction('rw', [db.conversations, db.messages], async () => {
+-			for (const item of data) {
+-				const { conv, messages } = item;
+-
+-				const existing = await db.conversations.get(conv.id);
+-				if (existing) {
+-					console.warn(`Conversation "${conv.name}" already exists, skipping...`);
+-					skippedCount++;
+-					continue;
+-				}
+-
+-				await db.conversations.add(conv);
+-				for (const msg of messages) {
+-					await db.messages.put(msg);
+-				}
+-
+-				importedCount++;
+-			}
+-
+-			return { imported: importedCount, skipped: skippedCount };
+-		});
+-	}
+-
+-	/**
+-	 *
+-	 *
+-	 * Forking
+-	 *
+-	 *
+-	 */
+-
+-	/**
+-	 * Forks a conversation at a specific message, creating a new conversation
+-	 * containing all messages from the root up to (and including) the target message.
+-	 *
+-	 * @param sourceConvId - The source conversation ID
+-	 * @param atMessageId - The message ID to fork at (the new conversation ends here)
+-	 * @param options - Fork options (name and whether to include attachments)
+-	 * @returns The newly created conversation
+-	 */
+-	static async forkConversation(
+-		sourceConvId: string,
+-		atMessageId: string,
+-		options: { name: string; includeAttachments: boolean }
+-	): Promise<DatabaseConversation> {
+-		return await db.transaction('rw', [db.conversations, db.messages], async () => {
+-			const sourceConv = await db.conversations.get(sourceConvId);
+-			if (!sourceConv) {
+-				throw new Error(`Source conversation ${sourceConvId} not found`);
+-			}
+-
+-			const allMessages = await db.messages.where('convId').equals(sourceConvId).toArray();
+-
+-			const pathMessages = filterByLeafNodeId(allMessages, atMessageId, true) as DatabaseMessage[];
+-			if (pathMessages.length === 0) {
+-				throw new Error(`Could not resolve message path to ${atMessageId}`);
+-			}
+-
+-			const idMap = new Map<string, string>();
+-
+-			for (const msg of pathMessages) {
+-				idMap.set(msg.id, uuid());
+-			}
+-
+-			const newConvId = uuid();
+-			const clonedMessages: DatabaseMessage[] = pathMessages.map((msg) => {
+-				const newId = idMap.get(msg.id)!;
+-				const newParent = msg.parent ? (idMap.get(msg.parent) ?? null) : null;
+-				const newChildren = msg.children
+-					.filter((childId: string) => idMap.has(childId))
+-					.map((childId: string) => idMap.get(childId)!);
+-
+-				return {
+-					...msg,
+-					id: newId,
+-					convId: newConvId,
+-					parent: newParent,
+-					children: newChildren,
+-					extra: options.includeAttachments ? msg.extra : undefined
+-				};
+-			});
+-
+-			const lastClonedMessage = clonedMessages[clonedMessages.length - 1];
+-			const newConv: DatabaseConversation = {
+-				id: newConvId,
+-				name: options.name,
+-				lastModified: Date.now(),
+-				currNode: lastClonedMessage.id,
+-				forkedFromConversationId: sourceConvId,
+-				mcpServerOverrides: sourceConv.mcpServerOverrides
+-					? sourceConv.mcpServerOverrides.map((o: McpServerOverride) => ({
+-							serverId: o.serverId,
+-							enabled: o.enabled
+-						}))
+-					: undefined
+-			};
++	// IndexedDB backend: loaded lazily so server mode never opens the
++	// browser database (the Dexie instance is constructed at module scope).
++	const { DatabaseService: LocalPersistence } = await import('./local-persistence.service');
++	return LocalPersistence;
++}
+ 
+-			await db.conversations.add(newConv);
++function getPersistence(): Promise<PersistenceBackend> {
++	if (!persistencePromise) persistencePromise = resolvePersistence();
++	return persistencePromise;
++}
+ 
+-			for (const msg of clonedMessages) {
+-				await db.messages.add(msg);
+-			}
++/**
++ * Whether history is stored on the server. Used to skip IndexedDB-only
++ * paths (legacy migration) and to gate the one-time local-history import.
++ */
++export async function isServerPersistence(): Promise<boolean> {
++	return (await getPersistence()) === ServerPersistence;
++}
+ 
+-			return newConv;
+-		});
+-	}
++function backend<R>(fn: (db: PersistenceBackend) => Promise<R>): Promise<R> {
++	return getPersistence().then(fn);
+ }
++
++export const DatabaseService: PersistenceBackend = {
++	// Conversations
++	createConversation: (name, folderId) =>
++		backend((db) => db.createConversation(name, folderId)),
++	getAllConversations: () => backend((db) => db.getAllConversations()),
++	getConversation: (id) => backend((db) => db.getConversation(id)),
++	updateConversation: (id, updates) => backend((db) => db.updateConversation(id, updates)),
++	updateCurrentNode: (convId, nodeId) => backend((db) => db.updateCurrentNode(convId, nodeId)),
++	deleteConversation: (id, options) => backend((db) => db.deleteConversation(id, options)),
++	importConversations: (data) => backend((db) => db.importConversations(data)),
++	forkConversation: (sourceConvId, atMessageId, options) =>
++		backend((db) => db.forkConversation(sourceConvId, atMessageId, options)),
++
++	// Folders
++	createFolder: (name) => backend((db) => db.createFolder(name)),
++	getAllFolders: () => backend((db) => db.getAllFolders()),
++	renameFolder: (id, name) => backend((db) => db.renameFolder(id, name)),
++	deleteFolder: (id) => backend((db) => db.deleteFolder(id)),
++	deleteAllFolders: () => backend((db) => db.deleteAllFolders()),
++	moveConversationToFolder: (convId, folderId) =>
++		backend((db) => db.moveConversationToFolder(convId, folderId)),
++
++	// Saved system prompts
++	createSavedPrompt: (name, content) => backend((db) => db.createSavedPrompt(name, content)),
++	getAllSavedPrompts: () => backend((db) => db.getAllSavedPrompts()),
++	renameSavedPrompt: (id, name) => backend((db) => db.renameSavedPrompt(id, name)),
++	setSavedPromptContent: (id, content) => backend((db) => db.setSavedPromptContent(id, content)),
++	deleteSavedPrompt: (id) => backend((db) => db.deleteSavedPrompt(id)),
++
++	// Messages
++	createMessageBranch: (message, parentId) =>
++		backend((db) => db.createMessageBranch(message, parentId)),
++	createRootMessage: (convId) => backend((db) => db.createRootMessage(convId)),
++	createSystemMessage: (convId, systemPrompt, parentId) =>
++		backend((db) => db.createSystemMessage(convId, systemPrompt, parentId)),
++	deleteMessage: (messageId) => backend((db) => db.deleteMessage(messageId)),
++	deleteMessageCascading: (conversationId, messageId) =>
++		backend((db) => db.deleteMessageCascading(conversationId, messageId)),
++	getConversationMessages: (convId) => backend((db) => db.getConversationMessages(convId)),
++	updateMessage: (id, updates) => backend((db) => db.updateMessage(id, updates))
++};
+diff --git a/tools/server/webui/src/lib/services/index.ts b/tools/server/webui/src/lib/services/index.ts
+index 7c98383d1..3458d3906 100644
+--- a/tools/server/webui/src/lib/services/index.ts
++++ b/tools/server/webui/src/lib/services/index.ts
+@@ -60,16 +60,18 @@
+ export { ChatService } from './chat.service';
+ 
+ /**
+- * **DatabaseService** - IndexedDB persistence layer via Dexie ORM
++ * **DatabaseService** - Persistence facade (IndexedDB via Dexie, or server SQLite)
+  *
+- * Provides stateless data access for conversations and messages using IndexedDB.
+- * Handles all low-level storage operations including branching tree structures,
+- * cascade deletions, and transaction safety for multi-table operations.
++ * Picks the backend once per page load from `/props.serverPersistence`:
++ * - **local-persistence.service** — the original Dexie/IndexedDB layer
++ * - **server-persistence.service** — HTTP calls to the server's /history API
++ *
++ * Both implement the identical `PersistenceBackend` contract, so stores and
++ * components behave the same either way.
+  *
+  * **Architecture & Relationships (bottom to top):**
+- * - **DatabaseService** (this class): Stateless IndexedDB operations
+- *   - Lowest layer — direct Dexie/IndexedDB communication
+- *   - Pure CRUD operations without business logic
++ * - **database.service** (this class): Facade routing to the active backend
++ *   - Lowest layer — pure storage operations without business logic
+  *   - Handles branching tree structure (parent-child relationships)
+  *   - Provides transaction safety for multi-table operations
+  *
+@@ -89,15 +91,6 @@ export { ChatService } from './chat.service';
+  * - Transaction-safe multi-table operations
+  * - Conversation import with duplicate detection
+  *
+- * **Database Schema:**
+- * - `conversations`: id, lastModified, currNode, name
+- * - `messages`: id, convId, type, role, timestamp, parent, children
+- *
+- * **Branching Model:**
+- * Messages form a tree structure where each message can have multiple children,
+- * enabling conversation branching and alternative response paths. The conversation's
+- * `currNode` tracks the currently active branch endpoint.
+- *
+  * @see conversationsStore in stores/conversations.svelte.ts — reactive layer on top of DatabaseService
+  * @see chatStore in stores/chat.svelte.ts — uses DatabaseService directly for message CRUD during streaming
+  */
+diff --git a/tools/server/webui/src/lib/services/local-persistence.service.ts b/tools/server/webui/src/lib/services/local-persistence.service.ts
+new file mode 100644
+index 000000000..322bbbdea
+--- /dev/null
++++ b/tools/server/webui/src/lib/services/local-persistence.service.ts
+@@ -0,0 +1,689 @@
++import Dexie, { type EntityTable } from 'dexie';
++import { findDescendantMessages, uuid, filterByLeafNodeId } from '$lib/utils';
++import type { McpServerOverride } from '$lib/types/database';
++
++class LlamacppDatabase extends Dexie {
++	conversations!: EntityTable<DatabaseConversation, string>;
++	messages!: EntityTable<DatabaseMessage, string>;
 +	folders!: EntityTable<DatabaseFolder, string>;
 +	savedPrompts!: EntityTable<DatabaseSavedPrompt, string>;
- 
- 	constructor() {
- 		super('LlamacppWebui');
-@@ -13,6 +15,15 @@ class LlamacppDatabase extends Dexie {
- 			conversations: 'id, lastModified, currNode, name',
- 			messages: 'id, convId, type, role, timestamp, parent, children'
- 		});
++
++	constructor() {
++		super('LlamacppWebui');
++
++		this.version(1).stores({
++			conversations: 'id, lastModified, currNode, name',
++			messages: 'id, convId, type, role, timestamp, parent, children'
++		});
 +
 +		this.version(2).stores({
 +			conversations: 'id, lastModified, currNode, name, folderId',
@@ -1391,28 +2258,40 @@ index 8f7b81fe9..322bbbdea 100644
 +		this.version(3).stores({
 +			savedPrompts: 'id, name'
 +		});
- 	}
- }
- 
-@@ -34,18 +45,204 @@ export class DatabaseService {
- 	 * @param name - Name of the conversation
- 	 * @returns The created conversation
- 	 */
--	static async createConversation(name: string): Promise<DatabaseConversation> {
++	}
++}
++
++const db = new LlamacppDatabase();
++import { MessageRole } from '$lib/enums';
++
++export class DatabaseService {
++	/**
++	 *
++	 *
++	 * Conversations
++	 *
++	 *
++	 */
++
++	/**
++	 * Creates a new conversation.
++	 *
++	 * @param name - Name of the conversation
++	 * @returns The created conversation
++	 */
 +	static async createConversation(name: string, folderId?: string): Promise<DatabaseConversation> {
- 		const conversation: DatabaseConversation = {
- 			id: uuid(),
- 			name,
- 			lastModified: Date.now(),
--			currNode: ''
++		const conversation: DatabaseConversation = {
++			id: uuid(),
++			name,
++			lastModified: Date.now(),
 +			currNode: '',
 +			folderId
- 		};
- 
- 		await db.conversations.add(conversation);
- 		return conversation;
- 	}
- 
++		};
++
++		await db.conversations.add(conversation);
++		return conversation;
++	}
++
 +	/**
 +	 *
 +	 *
@@ -1598,17 +2477,759 @@ index 8f7b81fe9..322bbbdea 100644
 +		await db.savedPrompts.delete(id);
 +	}
 +
- 	/**
- 	 *
- 	 *
-@@ -471,6 +668,7 @@ export class DatabaseService {
- 				lastModified: Date.now(),
- 				currNode: lastClonedMessage.id,
- 				forkedFromConversationId: sourceConvId,
++	/**
++	 *
++	 *
++	 * Messages
++	 *
++	 *
++	 */
++
++	/**
++	 * Creates a new message branch by adding a message and updating parent/child relationships.
++	 * Also updates the conversation's currNode to point to the new message.
++	 *
++	 * @param message - Message to add (without id)
++	 * @param parentId - Parent message ID to attach to
++	 * @returns The created message
++	 */
++	static async createMessageBranch(
++		message: Omit<DatabaseMessage, 'id'>,
++		parentId: string | null
++	): Promise<DatabaseMessage> {
++		return await db.transaction('rw', [db.conversations, db.messages], async () => {
++			// Handle null parent (root message case)
++			if (parentId !== null) {
++				const parentMessage = await db.messages.get(parentId);
++				if (!parentMessage) {
++					throw new Error(`Parent message ${parentId} not found`);
++				}
++			}
++
++			const newMessage: DatabaseMessage = {
++				...message,
++				id: uuid(),
++				parent: parentId,
++				toolCalls: message.toolCalls ?? '',
++				children: []
++			};
++
++			await db.messages.add(newMessage);
++
++			// Update parent's children array if parent exists
++			if (parentId !== null) {
++				const parentMessage = await db.messages.get(parentId);
++				if (parentMessage) {
++					await db.messages.update(parentId, {
++						children: [...parentMessage.children, newMessage.id]
++					});
++				}
++			}
++
++			await this.updateConversation(message.convId, {
++				currNode: newMessage.id
++			});
++
++			return newMessage;
++		});
++	}
++
++	/**
++	 * Creates a root message for a new conversation.
++	 * Root messages are not displayed but serve as the tree root for branching.
++	 *
++	 * @param convId - Conversation ID
++	 * @returns The created root message
++	 */
++	static async createRootMessage(convId: string): Promise<string> {
++		const rootMessage: DatabaseMessage = {
++			id: uuid(),
++			convId,
++			type: 'root',
++			timestamp: Date.now(),
++			role: MessageRole.SYSTEM,
++			content: '',
++			parent: null,
++			toolCalls: '',
++			children: []
++		};
++
++		await db.messages.add(rootMessage);
++		return rootMessage.id;
++	}
++
++	/**
++	 * Creates a system prompt message for a conversation.
++	 *
++	 * @param convId - Conversation ID
++	 * @param systemPrompt - The system prompt content (must be non-empty)
++	 * @param parentId - Parent message ID (typically the root message)
++	 * @returns The created system message
++	 * @throws Error if systemPrompt is empty
++	 */
++	static async createSystemMessage(
++		convId: string,
++		systemPrompt: string,
++		parentId: string
++	): Promise<DatabaseMessage> {
++		const trimmedPrompt = systemPrompt.trim();
++		if (!trimmedPrompt) {
++			throw new Error('Cannot create system message with empty content');
++		}
++
++		const systemMessage: DatabaseMessage = {
++			id: uuid(),
++			convId,
++			type: MessageRole.SYSTEM,
++			timestamp: Date.now(),
++			role: MessageRole.SYSTEM,
++			content: trimmedPrompt,
++			parent: parentId,
++			children: []
++		};
++
++		await db.messages.add(systemMessage);
++
++		const parentMessage = await db.messages.get(parentId);
++		if (parentMessage) {
++			await db.messages.update(parentId, {
++				children: [...parentMessage.children, systemMessage.id]
++			});
++		}
++
++		return systemMessage;
++	}
++
++	/**
++	 * Deletes a conversation and all its messages.
++	 *
++	 * @param id - Conversation ID
++	 */
++	static async deleteConversation(
++		id: string,
++		options?: { deleteWithForks?: boolean }
++	): Promise<void> {
++		await db.transaction('rw', [db.conversations, db.messages], async () => {
++			if (options?.deleteWithForks) {
++				// Recursively collect all descendant IDs
++				const idsToDelete: string[] = [];
++				const queue = [id];
++
++				while (queue.length > 0) {
++					const parentId = queue.pop()!;
++					const children = await db.conversations
++						.filter((c) => c.forkedFromConversationId === parentId)
++						.toArray();
++
++					for (const child of children) {
++						idsToDelete.push(child.id);
++						queue.push(child.id);
++					}
++				}
++
++				for (const forkId of idsToDelete) {
++					await db.conversations.delete(forkId);
++					await db.messages.where('convId').equals(forkId).delete();
++				}
++			} else {
++				// Reparent direct children to deleted conv's parent
++				const conv = await db.conversations.get(id);
++				const newParent = conv?.forkedFromConversationId;
++				const directChildren = await db.conversations
++					.filter((c) => c.forkedFromConversationId === id)
++					.toArray();
++
++				for (const child of directChildren) {
++					await db.conversations.update(child.id, {
++						forkedFromConversationId: newParent ?? undefined
++					});
++				}
++			}
++
++			await db.conversations.delete(id);
++			await db.messages.where('convId').equals(id).delete();
++		});
++	}
++
++	/**
++	 * Deletes a message and removes it from its parent's children array.
++	 *
++	 * @param messageId - ID of the message to delete
++	 */
++	static async deleteMessage(messageId: string): Promise<void> {
++		await db.transaction('rw', db.messages, async () => {
++			const message = await db.messages.get(messageId);
++			if (!message) return;
++
++			// Remove this message from its parent's children array
++			if (message.parent) {
++				const parent = await db.messages.get(message.parent);
++				if (parent) {
++					parent.children = parent.children.filter((childId: string) => childId !== messageId);
++					await db.messages.put(parent);
++				}
++			}
++
++			// Delete the message
++			await db.messages.delete(messageId);
++		});
++	}
++
++	/**
++	 * Deletes a message and all its descendant messages (cascading deletion).
++	 * This removes the entire branch starting from the specified message.
++	 *
++	 * @param conversationId - ID of the conversation containing the message
++	 * @param messageId - ID of the root message to delete (along with all descendants)
++	 * @returns Array of all deleted message IDs
++	 */
++	static async deleteMessageCascading(
++		conversationId: string,
++		messageId: string
++	): Promise<string[]> {
++		return await db.transaction('rw', db.messages, async () => {
++			// Get all messages in the conversation to find descendants
++			const allMessages = await db.messages.where('convId').equals(conversationId).toArray();
++
++			// Find all descendant messages
++			const descendants = findDescendantMessages(allMessages, messageId);
++			const allToDelete = [messageId, ...descendants];
++
++			// Get the message to delete for parent cleanup
++			const message = await db.messages.get(messageId);
++			if (message && message.parent) {
++				const parent = await db.messages.get(message.parent);
++				if (parent) {
++					parent.children = parent.children.filter((childId: string) => childId !== messageId);
++					await db.messages.put(parent);
++				}
++			}
++
++			// Delete all messages in the branch
++			await db.messages.bulkDelete(allToDelete);
++
++			return allToDelete;
++		});
++	}
++
++	/**
++	 * Gets all conversations, sorted by last modified time (newest first).
++	 *
++	 * @returns Array of conversations
++	 */
++	static async getAllConversations(): Promise<DatabaseConversation[]> {
++		return await db.conversations.orderBy('lastModified').reverse().toArray();
++	}
++
++	/**
++	 * Gets a conversation by ID.
++	 *
++	 * @param id - Conversation ID
++	 * @returns The conversation if found, otherwise undefined
++	 */
++	static async getConversation(id: string): Promise<DatabaseConversation | undefined> {
++		return await db.conversations.get(id);
++	}
++
++	/**
++	 * Gets all messages in a conversation, sorted by timestamp (oldest first).
++	 *
++	 * @param convId - Conversation ID
++	 * @returns Array of messages in the conversation
++	 */
++	static async getConversationMessages(convId: string): Promise<DatabaseMessage[]> {
++		return await db.messages.where('convId').equals(convId).sortBy('timestamp');
++	}
++
++	/**
++	 * Updates a conversation.
++	 *
++	 * @param id - Conversation ID
++	 * @param updates - Partial updates to apply
++	 * @returns Promise that resolves when the conversation is updated
++	 */
++	static async updateConversation(
++		id: string,
++		updates: Partial<Omit<DatabaseConversation, 'id'>>
++	): Promise<void> {
++		await db.conversations.update(id, {
++			...updates,
++			lastModified: Date.now()
++		});
++	}
++
++	/**
++	 *
++	 *
++	 * Navigation
++	 *
++	 *
++	 */
++
++	/**
++	 * Updates the conversation's current node (active branch).
++	 * This determines which conversation path is currently being viewed.
++	 *
++	 * @param convId - Conversation ID
++	 * @param nodeId - Message ID to set as current node
++	 */
++	static async updateCurrentNode(convId: string, nodeId: string): Promise<void> {
++		await this.updateConversation(convId, {
++			currNode: nodeId
++		});
++	}
++
++	/**
++	 * Updates a message.
++	 *
++	 * @param id - Message ID
++	 * @param updates - Partial updates to apply
++	 * @returns Promise that resolves when the message is updated
++	 */
++	static async updateMessage(
++		id: string,
++		updates: Partial<Omit<DatabaseMessage, 'id'>>
++	): Promise<void> {
++		await db.messages.update(id, updates);
++	}
++
++	/**
++	 *
++	 *
++	 * Import
++	 *
++	 *
++	 */
++
++	/**
++	 * Imports multiple conversations and their messages.
++	 * Skips conversations that already exist.
++	 *
++	 * @param data - Array of { conv, messages } objects
++	 */
++	static async importConversations(
++		data: { conv: DatabaseConversation; messages: DatabaseMessage[] }[]
++	): Promise<{ imported: number; skipped: number }> {
++		let importedCount = 0;
++		let skippedCount = 0;
++
++		return await db.transaction('rw', [db.conversations, db.messages], async () => {
++			for (const item of data) {
++				const { conv, messages } = item;
++
++				const existing = await db.conversations.get(conv.id);
++				if (existing) {
++					console.warn(`Conversation "${conv.name}" already exists, skipping...`);
++					skippedCount++;
++					continue;
++				}
++
++				await db.conversations.add(conv);
++				for (const msg of messages) {
++					await db.messages.put(msg);
++				}
++
++				importedCount++;
++			}
++
++			return { imported: importedCount, skipped: skippedCount };
++		});
++	}
++
++	/**
++	 *
++	 *
++	 * Forking
++	 *
++	 *
++	 */
++
++	/**
++	 * Forks a conversation at a specific message, creating a new conversation
++	 * containing all messages from the root up to (and including) the target message.
++	 *
++	 * @param sourceConvId - The source conversation ID
++	 * @param atMessageId - The message ID to fork at (the new conversation ends here)
++	 * @param options - Fork options (name and whether to include attachments)
++	 * @returns The newly created conversation
++	 */
++	static async forkConversation(
++		sourceConvId: string,
++		atMessageId: string,
++		options: { name: string; includeAttachments: boolean }
++	): Promise<DatabaseConversation> {
++		return await db.transaction('rw', [db.conversations, db.messages], async () => {
++			const sourceConv = await db.conversations.get(sourceConvId);
++			if (!sourceConv) {
++				throw new Error(`Source conversation ${sourceConvId} not found`);
++			}
++
++			const allMessages = await db.messages.where('convId').equals(sourceConvId).toArray();
++
++			const pathMessages = filterByLeafNodeId(allMessages, atMessageId, true) as DatabaseMessage[];
++			if (pathMessages.length === 0) {
++				throw new Error(`Could not resolve message path to ${atMessageId}`);
++			}
++
++			const idMap = new Map<string, string>();
++
++			for (const msg of pathMessages) {
++				idMap.set(msg.id, uuid());
++			}
++
++			const newConvId = uuid();
++			const clonedMessages: DatabaseMessage[] = pathMessages.map((msg) => {
++				const newId = idMap.get(msg.id)!;
++				const newParent = msg.parent ? (idMap.get(msg.parent) ?? null) : null;
++				const newChildren = msg.children
++					.filter((childId: string) => idMap.has(childId))
++					.map((childId: string) => idMap.get(childId)!);
++
++				return {
++					...msg,
++					id: newId,
++					convId: newConvId,
++					parent: newParent,
++					children: newChildren,
++					extra: options.includeAttachments ? msg.extra : undefined
++				};
++			});
++
++			const lastClonedMessage = clonedMessages[clonedMessages.length - 1];
++			const newConv: DatabaseConversation = {
++				id: newConvId,
++				name: options.name,
++				lastModified: Date.now(),
++				currNode: lastClonedMessage.id,
++				forkedFromConversationId: sourceConvId,
 +				folderId: sourceConv.folderId,
- 				mcpServerOverrides: sourceConv.mcpServerOverrides
- 					? sourceConv.mcpServerOverrides.map((o: McpServerOverride) => ({
- 							serverId: o.serverId,
++				mcpServerOverrides: sourceConv.mcpServerOverrides
++					? sourceConv.mcpServerOverrides.map((o: McpServerOverride) => ({
++							serverId: o.serverId,
++							enabled: o.enabled
++						}))
++					: undefined
++			};
++
++			await db.conversations.add(newConv);
++
++			for (const msg of clonedMessages) {
++				await db.messages.add(msg);
++			}
++
++			return newConv;
++		});
++	}
++}
+diff --git a/tools/server/webui/src/lib/services/persistence-backend.ts b/tools/server/webui/src/lib/services/persistence-backend.ts
+new file mode 100644
+index 000000000..100c34281
+--- /dev/null
++++ b/tools/server/webui/src/lib/services/persistence-backend.ts
+@@ -0,0 +1,60 @@
++/**
++ * PersistenceBackend — the storage contract shared by both backends.
++ *
++ * The method set is the pre-existing DatabaseService (Dexie/IndexedDB) API,
++ * 25 methods, deliberately unchanged so stores and components cannot tell
++ * which backend is active. See `$lib/services/database.service` for the
++ * facade that picks the implementation, and server-side.md in the
++ * llama-webui repo for the HTTP endpoint mapping of the server backend.
++ */
++export interface PersistenceBackend {
++	// Conversations
++	createConversation(name: string, folderId?: string): Promise<DatabaseConversation>;
++	getAllConversations(): Promise<DatabaseConversation[]>;
++	getConversation(id: string): Promise<DatabaseConversation | undefined>;
++	updateConversation(
++		id: string,
++		updates: Partial<Omit<DatabaseConversation, 'id'>>
++	): Promise<void>;
++	updateCurrentNode(convId: string, nodeId: string): Promise<void>;
++	deleteConversation(id: string, options?: { deleteWithForks?: boolean }): Promise<void>;
++	importConversations(
++		data: { conv: DatabaseConversation; messages: DatabaseMessage[] }[]
++	): Promise<{ imported: number; skipped: number }>;
++	forkConversation(
++		sourceConvId: string,
++		atMessageId: string,
++		options: { name: string; includeAttachments: boolean }
++	): Promise<DatabaseConversation>;
++
++	// Folders
++	createFolder(name: string): Promise<DatabaseFolder>;
++	getAllFolders(): Promise<DatabaseFolder[]>;
++	renameFolder(id: string, name: string): Promise<void>;
++	deleteFolder(id: string): Promise<void>;
++	deleteAllFolders(): Promise<void>;
++	moveConversationToFolder(convId: string, folderId: string | null): Promise<string[]>;
++
++	// Saved system prompts
++	createSavedPrompt(name: string, content: string): Promise<DatabaseSavedPrompt>;
++	getAllSavedPrompts(): Promise<DatabaseSavedPrompt[]>;
++	renameSavedPrompt(id: string, name: string): Promise<void>;
++	setSavedPromptContent(id: string, content: string): Promise<void>;
++	deleteSavedPrompt(id: string): Promise<void>;
++
++	// Messages
++	createMessageBranch(
++		message: Omit<DatabaseMessage, 'id'>,
++		parentId: string | null
++	): Promise<DatabaseMessage>;
++	createRootMessage(convId: string): Promise<string>;
++	createSystemMessage(
++		convId: string,
++		systemPrompt: string,
++		parentId: string
++	): Promise<DatabaseMessage>;
++	deleteMessage(messageId: string): Promise<void>;
++	deleteMessageCascading(conversationId: string, messageId: string): Promise<string[]>;
++	getConversationMessages(convId: string): Promise<DatabaseMessage[]>;
++	updateMessage(id: string, updates: Partial<Omit<DatabaseMessage, 'id'>>): Promise<void>;
++}
+diff --git a/tools/server/webui/src/lib/services/server-persistence.service.ts b/tools/server/webui/src/lib/services/server-persistence.service.ts
+new file mode 100644
+index 000000000..ce3a7e052
+--- /dev/null
++++ b/tools/server/webui/src/lib/services/server-persistence.service.ts
+@@ -0,0 +1,237 @@
++/**
++ * ServerPersistence — HTTP-backed persistence for server-side history.
++ *
++ * Implements the same PersistenceBackend contract as the Dexie
++ * LocalPersistence (see ./local-persistence.service), with every method
++ * mapping 1:1 to a `/history/*` endpoint served by llama-webui's server.py
++ * (SQLite as the single source of truth, so any device sees the same
++ * history). The response bodies are the raw return values of the
++ * corresponding Dexie method — errors arrive as 4xx/5xx with
++ * `{"error": msg}` and are rethrown as Errors, mirroring Dexie's behaviour.
++ *
++ * Selected once at startup by the facade in ./database.service based on
++ * `/props.serverPersistence`; call sites never import this directly.
++ */
++import type { PersistenceBackend } from './persistence-backend';
++
++async function request<T>(
++	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
++	path: string,
++	body?: unknown
++): Promise<T> {
++	const res = await fetch(`/history${path}`, {
++		method,
++		headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
++		body: body !== undefined ? JSON.stringify(body) : undefined
++	});
++
++	const text = await res.text();
++	let data: unknown = null;
++	if (text) {
++		try {
++			data = JSON.parse(text);
++		} catch {
++			/* non-JSON error page; handled below */
++		}
++	}
++
++	if (!res.ok) {
++		const detail = (data as { error?: string } | null)?.error ?? `HTTP ${res.status}`;
++		throw new Error(`history ${method} ${path}: ${detail}`);
++	}
++
++	return data as T;
++}
++
++const enc = encodeURIComponent;
++
++export class ServerPersistence {
++	/**
++	 *
++	 *
++	 * Conversations
++	 *
++	 *
++	 */
++
++	static async createConversation(name: string, folderId?: string): Promise<DatabaseConversation> {
++		return await request('POST', '/conversations', { name, folderId });
++	}
++
++	static async getAllConversations(): Promise<DatabaseConversation[]> {
++		return await request('GET', '/conversations');
++	}
++
++	static async getConversation(id: string): Promise<DatabaseConversation | undefined> {
++		// The server answers `null` for a missing conversation; normalize to
++		// undefined to match the Dexie implementation's contract.
++		return (await request<DatabaseConversation | null>('GET', `/conversations/${enc(id)}`)) ?? undefined;
++	}
++
++	static async updateConversation(
++		id: string,
++		updates: Partial<Omit<DatabaseConversation, 'id'>>
++	): Promise<void> {
++		// Server always refreshes lastModified, like the Dexie impl does.
++		await request('PATCH', `/conversations/${enc(id)}`, updates);
++	}
++
++	static async updateCurrentNode(convId: string, nodeId: string): Promise<void> {
++		await request('PUT', `/conversations/${enc(convId)}/current-node`, { nodeId });
++	}
++
++	static async deleteConversation(
++		id: string,
++		options?: { deleteWithForks?: boolean }
++	): Promise<void> {
++		await request(
++			'DELETE',
++			`/conversations/${enc(id)}`,
++			options?.deleteWithForks ? { deleteWithForks: true } : undefined
++		);
++	}
++
++	static async importConversations(
++		data: { conv: DatabaseConversation; messages: DatabaseMessage[] }[]
++	): Promise<{ imported: number; skipped: number }> {
++		return await request('POST', '/conversations/import', data);
++	}
++
++	static async forkConversation(
++		sourceConvId: string,
++		atMessageId: string,
++		options: { name: string; includeAttachments: boolean }
++	): Promise<DatabaseConversation> {
++		return await request('POST', `/conversations/${enc(sourceConvId)}/fork`, {
++			atMessageId,
++			...options
++		});
++	}
++
++	/**
++	 *
++	 *
++	 * Folders
++	 *
++	 *
++	 */
++
++	static async createFolder(name: string): Promise<DatabaseFolder> {
++		return await request('POST', '/folders', { name });
++	}
++
++	static async getAllFolders(): Promise<DatabaseFolder[]> {
++		return await request('GET', '/folders');
++	}
++
++	static async renameFolder(id: string, name: string): Promise<void> {
++		await request('PATCH', `/folders/${enc(id)}`, { name });
++	}
++
++	static async deleteFolder(id: string): Promise<void> {
++		await request('DELETE', `/folders/${enc(id)}`);
++	}
++
++	static async deleteAllFolders(): Promise<void> {
++		await request('DELETE', '/folders');
++	}
++
++	static async moveConversationToFolder(
++		convId: string,
++		folderId: string | null
++	): Promise<string[]> {
++		const result = await request<{ moved: string[] }>(
++			'POST',
++			`/conversations/${enc(convId)}/move`,
++			{ folderId }
++		);
++		return result.moved;
++	}
++
++	/**
++	 *
++	 *
++	 * Saved system prompts
++	 *
++	 *
++	 */
++
++	static async createSavedPrompt(name: string, content: string): Promise<DatabaseSavedPrompt> {
++		return await request('POST', '/saved-prompts', { name, content });
++	}
++
++	static async getAllSavedPrompts(): Promise<DatabaseSavedPrompt[]> {
++		return await request('GET', '/saved-prompts');
++	}
++
++	static async renameSavedPrompt(id: string, name: string): Promise<void> {
++		await request('PATCH', `/saved-prompts/${enc(id)}`, { name });
++	}
++
++	static async setSavedPromptContent(id: string, content: string): Promise<void> {
++		await request('PATCH', `/saved-prompts/${enc(id)}`, { content });
++	}
++
++	static async deleteSavedPrompt(id: string): Promise<void> {
++		await request('DELETE', `/saved-prompts/${enc(id)}`);
++	}
++
++	/**
++	 *
++	 *
++	 * Messages
++	 *
++	 *
++	 */
++
++	static async createMessageBranch(
++		message: Omit<DatabaseMessage, 'id'>,
++		parentId: string | null
++	): Promise<DatabaseMessage> {
++		return await request('POST', '/messages/branch', { message, parentId });
++	}
++
++	static async createRootMessage(convId: string): Promise<string> {
++		const result = await request<{ id: string }>('POST', '/messages/root', { convId });
++		return result.id;
++	}
++
++	static async createSystemMessage(
++		convId: string,
++		systemPrompt: string,
++		parentId: string
++	): Promise<DatabaseMessage> {
++		return await request('POST', '/messages/system', { convId, systemPrompt, parentId });
++	}
++
++	static async deleteMessage(messageId: string): Promise<void> {
++		await request('DELETE', `/messages/${enc(messageId)}`);
++	}
++
++	static async deleteMessageCascading(
++		conversationId: string,
++		messageId: string
++	): Promise<string[]> {
++		const result = await request<{ deleted: string[] }>(
++			'POST',
++			`/messages/${enc(messageId)}/cascade`,
++			{ conversationId }
++		);
++		return result.deleted;
++	}
++
++	static async getConversationMessages(convId: string): Promise<DatabaseMessage[]> {
++		return await request('GET', `/conversations/${enc(convId)}/messages`);
++	}
++
++	static async updateMessage(
++		id: string,
++		updates: Partial<Omit<DatabaseMessage, 'id'>>
++	): Promise<void> {
++		await request('PATCH', `/messages/${enc(id)}`, updates);
++	}
++}
++
++// Compile-time proof that the server backend satisfies the shared contract;
++// adding a method to PersistenceBackend without implementing it fails here.
++export const _persistenceContract: PersistenceBackend = ServerPersistence;
 diff --git a/tools/server/webui/src/lib/stores/chat.svelte.ts b/tools/server/webui/src/lib/stores/chat.svelte.ts
 index 540d4fdb5..477f5b8b4 100644
 --- a/tools/server/webui/src/lib/stores/chat.svelte.ts
@@ -1696,9 +3317,18 @@ index 540d4fdb5..477f5b8b4 100644
  					currentConv.id,
  					generateConversationTitle(content, Boolean(config().titleGenerationUseFirstLine))
 diff --git a/tools/server/webui/src/lib/stores/conversations.svelte.ts b/tools/server/webui/src/lib/stores/conversations.svelte.ts
-index 2d1d4e9c3..15be40c18 100644
+index 2d1d4e9c3..cd819e610 100644
 --- a/tools/server/webui/src/lib/stores/conversations.svelte.ts
 +++ b/tools/server/webui/src/lib/stores/conversations.svelte.ts
+@@ -21,7 +21,7 @@
+ import { goto } from '$app/navigation';
+ import { browser } from '$app/environment';
+ import { toast } from 'svelte-sonner';
+-import { DatabaseService } from '$lib/services/database.service';
++import { DatabaseService, isServerPersistence } from '$lib/services/database.service';
+ import { config } from '$lib/stores/settings.svelte';
+ import {
+ 	filterByLeafNodeId,
 @@ -44,12 +44,7 @@ import {
  	MULTIPLE_UNDERSCORE_REGEX,
  	MCP_DEFAULT_ENABLED_LOCALSTORAGE_KEY
@@ -1723,16 +3353,24 @@ index 2d1d4e9c3..15be40c18 100644
  	/** Currently active conversation */
  	activeConversation = $state<DatabaseConversation | null>(null);
  
-@@ -137,7 +135,7 @@ class ConversationsStore {
+@@ -135,9 +133,14 @@ class ConversationsStore {
+ 		try {
+ 			// @deprecated Legacy migration for old marker-based messages.
  			// Remove once all users have migrated to the structured format.
- 			await runLegacyMigration();
+-			await runLegacyMigration();
++			// Skipped when history is server-side: the browser database is not
++			// the source of truth there (and legacy data is offered for import
++			// to the server explicitly instead).
++			if (!(await isServerPersistence())) {
++				await runLegacyMigration();
++			}
  
 -			await this.loadConversations();
 +			await Promise.all([this.loadConversations(), this.loadFolders()]);
  			this.isInitialized = true;
  		} catch (error) {
  			console.error('Failed to initialize conversations:', error);
-@@ -234,14 +232,87 @@ class ConversationsStore {
+@@ -234,14 +237,87 @@ class ConversationsStore {
  		this.conversations = conversations;
  	}
  
@@ -1822,7 +3460,7 @@ index 2d1d4e9c3..15be40c18 100644
  
  		if (this.pendingMcpServerOverrides.length > 0) {
  			// Deep clone to plain objects (Svelte 5 $state uses Proxies which can't be cloned to IndexedDB)
-@@ -373,6 +444,8 @@ class ConversationsStore {
+@@ -373,6 +449,8 @@ class ConversationsStore {
  
  			this.clearActiveConversation();
  			this.conversations = [];
@@ -1831,7 +3469,7 @@ index 2d1d4e9c3..15be40c18 100644
  
  			toast.success('All conversations deleted');
  
-@@ -911,56 +984,7 @@ if (browser) {
+@@ -911,56 +989,7 @@ if (browser) {
  }
  
  export const conversations = () => conversationsStore.conversations;
@@ -2157,6 +3795,124 @@ index 000000000..41f3fd82c
 +	sections.push({ folder: null, tree: buildConversationTree(uncategorized) });
 +
 +	return sections;
++}
+diff --git a/tools/server/webui/src/lib/utils/local-history.ts b/tools/server/webui/src/lib/utils/local-history.ts
+new file mode 100644
+index 000000000..43af959b5
+--- /dev/null
++++ b/tools/server/webui/src/lib/utils/local-history.ts
+@@ -0,0 +1,112 @@
++/**
++ * One-time bridge from browser (IndexedDB) history to server-side history.
++ *
++ * When server-side history becomes active on a device that used the app
++ * before, old conversations may still sit in this browser's IndexedDB. These
++ * helpers probe that database strictly read-only — opening must never create
++ * an empty database on a fresh device — so the UI can offer an explicit,
++ * user-approved import via the normal import path.
++ */
++import { LOCAL_HISTORY_IMPORT_LOCALSTORAGE_KEY } from '$lib/constants';
++
++/** Keep in sync with the Dexie constructor in local-persistence.service.ts */
++const BROWSER_DB_NAME = 'LlamacppWebui';
++
++/**
++ * Opens the existing browser database, or null when there is none (or it
++ * predates the conversations store). Never creates or upgrades the database.
++ */
++async function openBrowserDatabase(): Promise<IDBDatabase | null> {
++	if (typeof indexedDB === 'undefined') return null;
++
++	// Avoid the "open creates an empty DB" side effect on devices that never
++	// used the local storage. Where databases() is unavailable, the aborted
++	// upgrade transaction below is the fallback guard.
++	if (typeof indexedDB.databases === 'function') {
++		const databases = await indexedDB.databases();
++		if (!databases.some((db) => db.name === BROWSER_DB_NAME)) return null;
++	}
++
++	return await new Promise((resolve) => {
++		const request = indexedDB.open(BROWSER_DB_NAME);
++
++		request.onupgradeneeded = () => {
++			// Database does not exist (databases() unsupported): abort so the
++			// probe never creates it.
++			request.transaction?.abort();
++		};
++		request.onerror = () => resolve(null);
++		request.onsuccess = () => {
++			const db = request.result;
++			if (!db.objectStoreNames.contains('conversations')) {
++				db.close();
++				resolve(null);
++				return;
++			}
++			resolve(db);
++		};
++	});
++}
++
++function readStore<T>(db: IDBDatabase, name: string): Promise<T[]> {
++	return new Promise((resolve) => {
++		const transaction = db.transaction(name, 'readonly');
++		const request = transaction.objectStore(name).getAll();
++		request.onsuccess = () => resolve((request.result as T[]) ?? []);
++		request.onerror = () => resolve([]);
++	});
++}
++
++/**
++ * Number of conversations stored in this browser (0 when there is no local
++ * database).
++ */
++export async function countBrowserConversations(): Promise<number> {
++	const db = await openBrowserDatabase();
++	if (!db) return 0;
++
++	try {
++		return (await readStore<DatabaseConversation>(db, 'conversations')).length;
++	} finally {
++		db.close();
++	}
++}
++
++/**
++ * Reads the browser's conversations with their messages, in the same shape
++ * the JSON export/import uses, ready for DatabaseService.importConversations.
++ * Folders and saved prompts are not part of this format (documented).
++ */
++export async function collectBrowserConversations(): Promise<
++	{ conv: DatabaseConversation; messages: DatabaseMessage[] }[]
++> {
++	const db = await openBrowserDatabase();
++	if (!db) return [];
++
++	try {
++		const conversations = await readStore<DatabaseConversation>(db, 'conversations');
++		const messages = await readStore<DatabaseMessage>(db, 'messages');
++		return conversations.map((conv) => ({
++			conv,
++			messages: messages.filter((message) => message.convId === conv.id)
++		}));
++	} finally {
++		db.close();
++	}
++}
++
++/** Whether this device already imported or dismissed the offer. */
++export function localHistoryImportHandled(): boolean {
++	if (typeof localStorage === 'undefined') return true;
++	return localStorage.getItem(LOCAL_HISTORY_IMPORT_LOCALSTORAGE_KEY) !== null;
++}
++
++/** Latch the offer after an import or a dismissal (device-local preference). */
++export function markLocalHistoryImportHandled(): void {
++	if (typeof localStorage === 'undefined') return;
++	try {
++		localStorage.setItem(LOCAL_HISTORY_IMPORT_LOCALSTORAGE_KEY, String(Date.now()));
++	} catch {
++		/* storage full/blocked: the offer may appear again, harmless */
++	}
 +}
 diff --git a/tools/server/webui/src/lib/utils/saved-prompts.ts b/tools/server/webui/src/lib/utils/saved-prompts.ts
 new file mode 100644

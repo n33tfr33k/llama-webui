@@ -13,7 +13,7 @@ RUN adduser -D -u 10001 appuser
 WORKDIR /app
 
 # Static Svelte UI + the server. Nothing else is needed at runtime.
-COPY --chown=appuser:appuser server.py ./
+COPY --chown=appuser:appuser server.py store.py ./
 COPY --chown=appuser:appuser public/ ./public/
 
 USER appuser

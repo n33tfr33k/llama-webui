@@ -11,3 +11,4 @@ docker-compose.override.yml
 __pycache__/
 .env
 .DS_Store
+conversation_data/

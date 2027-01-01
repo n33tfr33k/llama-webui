@@ -297,10 +297,10 @@ index a27616f9b..a3093b7d2 100644
  					<X class="mr-1 h-3 w-3" />
 diff --git a/tools/server/webui/src/lib/components/app/chat/ChatMessages/SavedPromptToolbar.svelte b/tools/server/webui/src/lib/components/app/chat/ChatMessages/SavedPromptToolbar.svelte
 new file mode 100644
-index 000000000..1344607e5
+index 000000000..6039e3f63
 --- /dev/null
 +++ b/tools/server/webui/src/lib/components/app/chat/ChatMessages/SavedPromptToolbar.svelte
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,249 @@
 +<script lang="ts">
 +	import { Pencil, Trash2, BookmarkPlus, BookMarked, Check } from '@lucide/svelte';
 +	import { Button } from '$lib/components/ui/button';
@@ -413,14 +413,6 @@ index 000000000..1344607e5
 +			savedPromptsStore.deletePrompt(promptId);
 +		}
 +	}
-+
-+	function saveKeydown(e: KeyboardEvent, action: () => void) {
-+		if (e.key === 'Enter') {
-+			e.preventDefault();
-+			e.stopImmediatePropagation();
-+			action();
-+		}
-+	}
 +</script>
 +
 +<div class="flex flex-wrap items-center gap-1 {className}">
@@ -495,7 +487,6 @@ index 000000000..1344607e5
 +	onCancel={() => {
 +		showSaveDialog = false;
 +	}}
-+	onKeydown={(e) => saveKeydown(e, handleConfirmSave)}
 +>
 +	<Input
 +		class="text-foreground"
@@ -534,7 +525,6 @@ index 000000000..1344607e5
 +		showRenameDialog = false;
 +		renameTarget = null;
 +	}}
-+	onKeydown={(e) => saveKeydown(e, handleConfirmRename)}
 +>
 +	<Input
 +		class="text-foreground"
@@ -731,7 +721,7 @@ index 537c839f5..1801a12e6 100644
 -	onCancel={handleDeleteAllCancel}
 -/>
 diff --git a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
-index 751406b3e..536b40247 100644
+index 751406b3e..53260e631 100644
 --- a/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
 +++ b/tools/server/webui/src/lib/components/app/chat/ChatSidebar/ChatSidebar.svelte
 @@ -1,21 +1,22 @@
@@ -1056,7 +1046,21 @@ index 751406b3e..536b40247 100644
  					<div class="px-2 py-4 text-center">
  						<p class="mb-4 p-4 text-sm text-muted-foreground">
  							{searchQuery.length > 0
-@@ -245,3 +445,117 @@
+@@ -230,13 +430,6 @@
+ 		showEditDialog = false;
+ 		selectedConversation = null;
+ 	}}
+-	onKeydown={(e) => {
+-		if (e.key === 'Enter') {
+-			e.preventDefault();
+-			e.stopImmediatePropagation();
+-			handleConfirmEdit();
+-		}
+-	}}
+ >
+ 	<Input
+ 		class="text-foreground"
+@@ -245,3 +438,103 @@
  		bind:value={editedName}
  	/>
  </DialogConfirmation>
@@ -1114,13 +1118,6 @@ index 751406b3e..536b40247 100644
 +	onCancel={() => {
 +		showFolderCreateDialog = false;
 +	}}
-+	onKeydown={(e) => {
-+		if (e.key === 'Enter') {
-+			e.preventDefault();
-+			e.stopImmediatePropagation();
-+			handleConfirmCreateFolder();
-+		}
-+	}}
 +>
 +	<Input
 +		class="text-foreground"
@@ -1141,13 +1138,6 @@ index 751406b3e..536b40247 100644
 +	onCancel={() => {
 +		showFolderEditDialog = false;
 +		selectedFolder = null;
-+	}}
-+	onKeydown={(e) => {
-+		if (e.key === 'Enter') {
-+			e.preventDefault();
-+			e.stopImmediatePropagation();
-+			handleConfirmRenameFolder();
-+		}
 +	}}
 +>
 +	<Input
@@ -1550,6 +1540,78 @@ index 000000000..c95609fe5
 +		</div>
 +	</div>
 +{/if}
+diff --git a/tools/server/webui/src/lib/components/app/dialogs/DialogConfirmation.svelte b/tools/server/webui/src/lib/components/app/dialogs/DialogConfirmation.svelte
+index 41fdf7d41..523e620d5 100644
+--- a/tools/server/webui/src/lib/components/app/dialogs/DialogConfirmation.svelte
++++ b/tools/server/webui/src/lib/components/app/dialogs/DialogConfirmation.svelte
+@@ -1,6 +1,6 @@
+ <script lang="ts">
+ 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
+-	import type { Component, Snippet } from 'svelte';
++	import { tick, type Component, type Snippet } from 'svelte';
+ 	import { KeyboardKey } from '$lib/enums';
+ 
+ 	interface Props {
+@@ -31,23 +31,50 @@
+ 		children
+ 	}: Props = $props();
+ 
+-	function handleKeydown(event: KeyboardEvent) {
+-		if (event.key === KeyboardKey.ENTER) {
+-			event.preventDefault();
+-			onConfirm();
+-		}
+-		onKeydown?.(event);
+-	}
+-
+ 	function handleOpenChange(newOpen: boolean) {
+ 		if (!newOpen) {
+ 			onCancel();
+ 		}
+ 	}
++
++	// bits-ui's FocusScope focuses the dialog container on open (its first-tabbable
++	// scan misses inputs while the entry animation is mid-flight), so typing goes
++	// nowhere until the field is clicked by hand. Take over on open: suppress the
++	// default and focus the first input, else replicate the container focus.
++	function handleOpenAutoFocus(event: Event) {
++		event.preventDefault();
++		void tick().then(() => {
++			const content = document.querySelector<HTMLElement>('[role="alertdialog"]');
++			const input = content?.querySelector('input');
++			(input ?? content)?.focus();
++		});
++	}
++
++	// Enter must confirm. A delegated `onkeydown` prop passed through the
++	// <body>-level portal stops firing after a client-side navigation (goto()),
++	// so instead listen natively on `document` while the dialog is open — this is
++	// not bound to the portaled node and survives route transitions. Enter only
++	// confirms when the keypress originated inside the (single) open dialog, so
++	// keystrokes elsewhere on the page are untouched.
++	$effect(() => {
++		if (!open) return;
++		const handleKeydown = (event: KeyboardEvent) => {
++			if (event.key === KeyboardKey.ENTER) {
++				const inDialog =
++					event.target instanceof Element && !!event.target.closest('[role="alertdialog"]');
++				if (!inDialog) return;
++				event.preventDefault();
++				onConfirm();
++			}
++			onKeydown?.(event);
++		};
++		document.addEventListener('keydown', handleKeydown);
++		return () => document.removeEventListener('keydown', handleKeydown);
++	});
+ </script>
+ 
+ <AlertDialog.Root {open} onOpenChange={handleOpenChange}>
+-	<AlertDialog.Content onkeydown={handleKeydown}>
++	<AlertDialog.Content onOpenAutoFocus={handleOpenAutoFocus}>
+ 		<AlertDialog.Header>
+ 			<AlertDialog.Title class="flex items-center gap-2">
+ 				{#if icon}
 diff --git a/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte b/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte
 index 505325d65..a39a985d0 100644
 --- a/tools/server/webui/src/lib/components/app/server/ServerLoadingSplash.svelte

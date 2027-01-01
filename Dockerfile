@@ -16,6 +16,11 @@ WORKDIR /app
 COPY --chown=appuser:appuser server.py store.py ./
 COPY --chown=appuser:appuser public/ ./public/
 
+# Default --data-dir, owned by the runtime user so a plain `docker run` works
+# with no volume. Bind-mounts override this and need their own ownership
+# (docker-compose.yml documents the host-side chown).
+RUN mkdir -p /app/conversation_data && chown appuser:appuser /app/conversation_data
+
 USER appuser
 
 # Bind on all interfaces — inside a container the server.py default of 127.0.0.1

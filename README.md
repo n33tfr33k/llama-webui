@@ -1,9 +1,9 @@
 <p align="center">
   <img src="./assets/readme/hero.svg" width="100%"
-       alt="llama-webui — llama.cpp's chat UI served standalone by one stdlib Python proxy, in front of any OpenAI-compatible backend.">
+       alt="llama-webui — a modified version of llama.cpp's chat UI served standalone by one stdlib Python proxy, in front of any OpenAI-compatible backend.">
 </p>
 
-**llama.cpp's Web UI, without llama.cpp.** One 643-line stdlib Python server serves the prebuilt [Svelte 5 chat interface](https://github.com/ggml-org/llama.cpp/tree/master/tools/server/webui) and proxies `/v1/*` to any OpenAI-compatible backend — mlx-lm, llama.cpp, vLLM, Ollama, OpenRouter, or your own.
+**a modified version of llama.cpp's Web UI, without llama.cpp.** One 1030-line stdlib Python server serves the [Svelte 5 chat interface from llama.cpp](https://github.com/ggml-org/llama.cpp/tree/master/tools/server/webui), rebuilt with this fork's features baked in, and proxies `/v1/*` to any OpenAI-compatible backend — mlx-lm, llama.cpp, basalt, strata, vLLM, Ollama, OpenRouter, or your own. For a list of this fork's features, see [What you get](#what-you-get) below.
 
 ![A real conversation in the Web UI served by this project](assets/readme/chat-dark.png)
 
@@ -65,8 +65,9 @@ services:
 
 Both lines matter: `extra_hosts` only gives the name an address, while the backend
 decides whether anything answers. If chat fails, the error names the missing piece —
-`Name does not resolve` means `extra_hosts` is absent, `Connection refused` means the
-backend is bound to `127.0.0.1` instead of `0.0.0.0`, which no Docker setting fixes.
+`Name does not resolve` (or `Name or service not known`) means `extra_hosts` is absent,
+`Connection refused` means the backend is bound to `127.0.0.1` instead of `0.0.0.0`,
+which no Docker setting fixes.
 Both settings are unnecessary if the container uses `network_mode: host`, where
 `localhost` really is the host.
 
@@ -87,7 +88,8 @@ sudo install -d -m 0700 -o 10001 -g 10001 conversation_data
 
 ## What you get
 
-The real llama.cpp interface, with that project's C++ server replaced by a proxy:
+llama.cpp's Web UI, rebuilt with this fork's features on top and served without
+llama.cpp's C++ server:
 
 - Streaming chat with live tokens/sec, token counts and context usage
 - Reasoning and thinking panels from Qwen, DeepSeek and other reasoning models
@@ -108,11 +110,11 @@ The real llama.cpp interface, with that project's C++ server replaced by a proxy
 
 ## Why this exists
 
-MLX is excellent on Apple Silicon but had no polished chat UI. llama.cpp's Web UI is clean and feature-rich, yet it ships tightly coupled to llama.cpp's own server. This separates the two, so an mlx-lm, vLLM or Ollama backend gets the same interface llama.cpp users get.
+MLX is excellent on Apple Silicon but had no polished chat UI. llama.cpp's Web UI is clean and feature-rich, yet it ships tightly coupled to llama.cpp's own server. This separates the two, so an mlx-lm, vLLM or Ollama backend gets the same interface llama.cpp users get — plus the folders and saved prompts this fork builds in.
 
 ## How it works
 
-- **Static files** — the prebuilt Svelte 5 UI (`index.html`, `bundle.js`, `bundle.css`) is served from `public/`.
+- **Static files** — the Svelte 5 UI (`index.html`, `bundle.js`, `bundle.css`), built from llama.cpp's Web UI with this fork's patch applied, is served from `public/`.
 - **API proxy** — every `/v1/*` request is forwarded to `--backend`.
 - **SSE injection** — the proxy adds `timings` (tokens/sec stats) and renames `delta.reasoning` to `delta.reasoning_content`, so backends using OpenAI's field naming work unchanged.
 - **Line-by-line streaming** — each SSE event is forwarded as it arrives, with no batching.
@@ -139,6 +141,7 @@ python server.py [OPTIONS]
 | `--data-dir` | `conversation_data` | `LLAMA_WEBUI_DATA_DIR` | Directory holding the server-side chat history (SQLite) |
 | `--no-history` | off | `LLAMA_WEBUI_NO_HISTORY=1` | Keep chats in the browser only (IndexedDB), as upstream does |
 | `--verbose` / `-v` | off | `LLAMA_WEBUI_VERBOSE=1` | Debug logging |
+| `--version` | — | — | Print the version and exit |
 
 ```bash
 # With mlx-lm
@@ -207,7 +210,8 @@ recreate those once, everywhere you expect them.
 The UI in `public/` is **not** stock llama.cpp: it is built from the upstream
 revision pinned in [`upstream/BASELINE`](upstream/BASELINE)
 with the local changes in [`upstream/webui.patch`](upstream/webui.patch)
-applied (conversation folders, saved system prompts, branding). Copying a vanilla llama.cpp build over
+applied (server-side conversation history in the UI, conversation folders,
+saved system prompts, branding). Copying a vanilla llama.cpp build over
 `public/` would silently drop those changes.
 
 To rebuild or bump the upstream version, follow
@@ -215,11 +219,14 @@ To rebuild or bump the upstream version, follow
 
 ## Credits
 
-The UI is the [llama.cpp Web UI](https://github.com/ggml-org/llama.cpp/tree/master/tools/server/webui), a Svelte 5 + TailwindCSS 4 application built by the llama.cpp community. All credit for the frontend design, components and functionality belongs to them.
+The UI is a modified version of the [llama.cpp Web UI](https://github.com/ggml-org/llama.cpp/tree/master/tools/server/webui), a Svelte 5 + TailwindCSS 4 application built by the llama.cpp community. All credit for the frontend design, components and original functionality belongs to them.
 
-This repository contributes the standalone Python wrapper around it:
+This repository contributes the standalone Python wrapper around it, plus a
+maintained patch to the UI itself:
 
-- serving the prebuilt UI as static files
+- a patch to the UI — server-side persistence, folders, saved prompts
+  ([`upstream/webui.patch`](upstream/webui.patch))
+- serving the UI as static files
 - proxying API requests to any OpenAI-compatible backend
 - injecting timing data for tokens/sec statistics
 - bridging field-naming differences between backends

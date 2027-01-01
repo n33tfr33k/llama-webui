@@ -7,7 +7,7 @@
 
 ![A real conversation in the Web UI served by this project](assets/readme/chat-dark.png)
 
-*`server.py` in front of a local OpenAI-compatible backend: KaTeX, highlighted code, a collapsible reasoning panel and live tokens/sec. No llama.cpp process behind it.*
+*`server.py` in front of a local OpenAI-compatible backend: sidebar folders, saved system prompts, KaTeX, highlighted code, a collapsible reasoning panel and live tokens/sec. No llama.cpp process behind it.*
 
 ## Run it
 
@@ -93,6 +93,8 @@ The real llama.cpp interface, with that project's C++ server replaced by a proxy
 - Reasoning and thinking panels from Qwen, DeepSeek and other reasoning models
 - Markdown, syntax highlighting and KaTeX math
 - Conversation branching, editing, regeneration, deletion
+- Folders to organize conversations in the sidebar
+- Saved system prompts, reusable across chats
 - Import and export of conversations as JSON
 - File attachments: images, PDF, audio, plain text
 - Dark and light themes, following the system preference
@@ -222,6 +224,8 @@ This repository contributes the standalone Python wrapper around it:
 - injecting timing data for tokens/sec statistics
 - bridging field-naming differences between backends
 
-## License
+## Acknowledgments
 
-The UI bundle is from [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT). The server wrapper (`server.py`) is MIT.
+This project builds upon:
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) by The ggml authors (MIT License)
+- [llama-webui](https://github.com/shivam2014/llama-webui) by shivam2014 (MIT License)

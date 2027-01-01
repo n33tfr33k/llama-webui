@@ -2,7 +2,8 @@
 """
 llama-webui: Standalone server for the llama.cpp Web UI frontend.
 
-Serves the pre-built Svelte UI and proxies /v1/* requests to any
+Serves the bundled Svelte UI (built from llama.cpp's Web UI with this fork's
+patch applied) and proxies /v1/* requests to any
 OpenAI-compatible backend (mlx-lm, llama.cpp, vLLM, Ollama, etc.).
 
 Conversation history is stored server-side in SQLite (--data-dir, default
@@ -13,6 +14,8 @@ Usage:
     python server.py --backend http://localhost:8080
     python server.py --backend http://localhost:8080 --port 3000 --host 0.0.0.0
 """
+
+__version__ = "1.0.0"
 
 import argparse
 import json
@@ -507,6 +510,14 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
             self._handle_slots()
         elif path == "/history" or path.startswith("/history/"):
             self._handle_history("GET")
+        elif path in ("/favicon.ico", "/cors-proxy"):
+            # Quiet stubs. /cors-proxy is llama.cpp's remote-fetch helper (the UI
+            # uses it for provider favicons); answering it keeps the browser
+            # console clean without proxying arbitrary URLs (SSRF surface).
+            # /favicon.ico is only ever probed as a fallback - index.html embeds
+            # its own icon as a data: URI.
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.end_headers()
         elif path.startswith("/v1/"):
             proxy_stream(self, self.backend_url,
                          self.backend_api_key, self.backend_api_key_header)
@@ -516,6 +527,38 @@ class LlamaWebUIHandler(BaseHTTPRequestHandler):
         else:
             if not handle_static_or_404(self, path):
                 self.send_error(404, "Not Found")
+
+    def do_HEAD(self):
+        """HEAD: run the GET routing but discard everything written after the
+        headers (handlers emit bodies only after end_headers)."""
+        original_end_headers = self.end_headers
+        original_wfile = self.wfile
+
+        class _NullWriter:
+            def write(self, data):
+                return len(data)
+
+            def writelines(self, datas):
+                return sum(len(chunk) for chunk in datas)
+
+            def flush(self):
+                pass
+
+            closed = False
+
+        def end_headers_then_suppress():
+            original_end_headers()
+            self.wfile = _NullWriter()
+
+        self.end_headers = end_headers_then_suppress
+        try:
+            self.do_GET()
+        finally:
+            # Restore before connection teardown: socketserver.finish() pokes
+            # self.wfile (flush/close), and with keep-alive the next request
+            # would otherwise inherit the null writer.
+            self.wfile = original_wfile
+            self.end_headers = original_end_headers
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
@@ -842,6 +885,11 @@ def main():
         description="llama-webui: Standalone frontend for any OpenAI-compatible LLM backend"
     )
     parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
+    parser.add_argument(
         "--host",
         default=os.environ.get("LLAMA_WEBUI_HOST", "127.0.0.1"),
         help="Host to bind to (default: 127.0.0.1, env: LLAMA_WEBUI_HOST)",
@@ -947,9 +995,14 @@ def main():
         **props_overrides,
     )
 
-    server = ThreadingHTTPServer((args.host, args.port), handler_class)
+    try:
+        server = ThreadingHTTPServer((args.host, args.port), handler_class)
+    except OSError as e:
+        logger.critical("Cannot listen on http://%s:%d — %s. Pick another --port, or free the port.",
+                        args.host, args.port, e.strerror or e)
+        sys.exit(1)
 
-    logger.info("llama-webui starting on http://%s:%d", args.host, args.port)
+    logger.info("llama-webui %s starting on http://%s:%d", __version__, args.host, args.port)
     logger.info("Proxying /v1/* to backend: %s", args.backend)
     logger.info("Modalities: vision=%s, audio=%s", args.vision, args.audio)
     if history_store is not None:
